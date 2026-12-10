@@ -86,6 +86,16 @@ class AuthenticatedUser(BaseModel):
     email: str
 
 
+class InstantAuthRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+
+
+class InstantAuthResponse(BaseModel):
+    email: str
+    token_hash: str
+    verification_type: str = "magiclink"
+
+
 class CreateConversationRequest(BaseModel):
     title: str | None = Field(default=None, max_length=120)
 

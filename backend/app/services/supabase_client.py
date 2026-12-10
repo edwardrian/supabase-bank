@@ -37,7 +37,7 @@ class SupabaseRepository:
         return self._client
 
     def verify_jwt(self, access_token: str) -> AuthenticatedUser | None:
-        """Valida el JWT emitido por Supabase Auth (Magic Link)."""
+        """Valida el JWT emitido por Supabase Auth."""
         try:
             response = self.client.auth.get_user(access_token)
             user = getattr(response, "user", None)
@@ -47,6 +47,28 @@ class SupabaseRepository:
         except Exception as exc:
             logger.warning("Fallo verificando JWT de Supabase: %s", exc)
             return None
+
+    def create_instant_login_token(self, email: str) -> dict[str, str]:
+        """Crea o recupera un usuario por correo y genera un token_hash de acceso inmediato sin enviar correo."""
+        normalized = email.strip().lower()
+        response = self.client.auth.admin.generate_link(
+            {
+                "type": "magiclink",
+                "email": normalized,
+            }
+        )
+        props = response.properties
+        hashed_token = getattr(props, "hashed_token", None)
+        verification_type = getattr(props, "verification_type", None) or "magiclink"
+        if not hashed_token:
+            raise RuntimeError(
+                "Supabase no devolvió token de acceso inmediato."
+            )
+        return {
+            "email": normalized,
+            "token_hash": str(hashed_token),
+            "verification_type": str(verification_type),
+        }
 
     # --- Conversations ---
 

@@ -1,0 +1,9 @@
+project_id = "zpohfqgpzpdaciksndwi"
+
+[auth]
+site_url = "https://frontend-production-597db181.up.railway.app"
+additional_redirect_urls = [
+  "https://frontend-production-597db181.up.railway.app/auth/callback",
+  "https://frontend-production-597db181.up.railway.app/**",
+  "http://localhost:3000/auth/callback",
+]

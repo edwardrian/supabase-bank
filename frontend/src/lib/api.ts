@@ -2,6 +2,37 @@ import type { Conversation } from "@/types/bank";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
+export async function requestInstantLogin(email: string): Promise<{
+  email: string;
+  token_hash: string;
+  verification_type: string;
+}> {
+  const res = await fetch(`${API_URL}/api/auth/instant`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ email }),
+  });
+
+  if (!res.ok) {
+    let detail = `Error HTTP ${res.status}`;
+    try {
+      const errBody = await res.json();
+      detail = errBody.detail || detail;
+    } catch {
+      // ignore json parse error
+    }
+    throw new Error(detail);
+  }
+
+  return (await res.json()) as {
+    email: string;
+    token_hash: string;
+    verification_type: string;
+  };
+}
+
 async function authedFetch<T>(
   path: string,
   accessToken: string,

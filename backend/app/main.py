@@ -18,6 +18,8 @@ from app.models import (
     CreateConversationRequest,
     FeedbackRequest,
     FeedbackResponse,
+    InstantAuthRequest,
+    InstantAuthResponse,
 )
 from app.services.langsmith_service import LangSmithFeedbackService
 from app.services.redis_memory import RedisConversationMemory
@@ -81,6 +83,34 @@ async def health(request: Request):
         "langsmith_agent_id": cfg.langsmith_agent_id,
         "langsmith_environment": cfg.langsmith_agent_environment,
     }
+
+
+@app.post("/api/auth/instant", response_model=InstantAuthResponse)
+async def instant_email_login(
+    body: InstantAuthRequest,
+    supabase_repo: SupabaseRepository = Depends(get_supabase_repo),
+):
+    """Acceso inmediato solo con correo (sin esperar Magic Link por email)."""
+    email = body.email.strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ingresa un correo electrónico válido.",
+        )
+    try:
+        token_data = supabase_repo.create_instant_login_token(email)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        logger.exception("Error generando acceso inmediato para %s", email)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"No se pudo iniciar sesión inmediata: {exc}",
+        ) from exc
+    return InstantAuthResponse(**token_data)
 
 
 @app.get("/api/conversations")
