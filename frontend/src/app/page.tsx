@@ -9,6 +9,7 @@ import {
   Sparkles,
   AlertCircle,
   Globe,
+  Menu,
   Minus,
   Plus,
 } from "lucide-react";
@@ -43,6 +44,7 @@ export default function HomePage() {
   const [authLoading, setAuthLoading] = useState(true);
   const [session, setSession] = useState<Session | null>(null);
 
+  const [showChats, setShowChats] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(
     null
@@ -60,6 +62,13 @@ export default function HomePage() {
   const [sending, setSending] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
+
+  const openChatsRef = useRef<HTMLButtonElement>(null);
+
+  function closeChats() {
+    setShowChats(false);
+    openChatsRef.current?.focus();
+  }
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -317,6 +326,7 @@ export default function HomePage() {
   async function handleSignOut() {
     const supabase = getSupabaseBrowserClient();
     await supabase.auth.signOut();
+    setShowChats(false);
     setSession(null);
     setConversations([]);
     setMessages([]);
@@ -354,31 +364,63 @@ export default function HomePage() {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#090d16]">
+    <div
+      className="flex h-dvh overflow-hidden bg-[#090d16]"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && showChats) closeChats();
+      }}
+    >
+      {showChats && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-30 bg-black/60 md:hidden"
+          onClick={closeChats}
+        />
+      )}
       <ConversationSidebar
         userEmail={session.user.email || "Usuario"}
         conversations={conversations}
         activeId={activeConversationId}
-        onSelect={setActiveConversationId}
-        onNew={handleNewConversation}
+        mobileOpen={showChats}
+        onClose={closeChats}
+        onSelect={(id) => {
+          setActiveConversationId(id);
+          if (showChats) closeChats();
+        }}
+        onNew={() => {
+          handleNewConversation();
+          if (showChats) closeChats();
+        }}
         onDelete={handleDeleteConversation}
         onSignOut={handleSignOut}
       />
 
-      <main className="flex flex-1 flex-col overflow-hidden">
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Header con estado de Supabase Realtime */}
-        <header className="flex items-center justify-between border-b border-slate-800/80 px-6 py-3.5">
-          <div>
+        <header className="flex items-center gap-2 border-b border-slate-800/80 px-3 py-3.5 sm:px-6">
+          <button
+            ref={openChatsRef}
+            type="button"
+            aria-label="Abrir conversaciones"
+            aria-expanded={showChats}
+            aria-controls="conversation-sidebar"
+            onClick={() => setShowChats(true)}
+            className="flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-2 text-sm font-medium text-slate-200 hover:bg-slate-800 md:hidden"
+          >
+            <Menu className="h-5 w-5" />
+            Chats
+          </button>
+          <div className="min-w-0 flex-1">
             <h1 className="text-sm font-semibold text-white">
               Investigación y Comparación Bancaria
             </h1>
-            <p className="text-xs text-slate-400">
+            <p className="hidden text-xs text-slate-400 lg:block">
               Gemini 3.1 Flash-Lite + Google Search Grounding + Crawl4AI + LangGraph
             </p>
           </div>
 
           <div
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border p-2 text-xs sm:px-3 sm:py-1 ${
               realtimeConnected
                 ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
                 : "border-slate-700 bg-slate-900 text-slate-400"
@@ -387,7 +429,9 @@ export default function HomePage() {
             <Radio
               className={`h-3.5 w-3.5 ${realtimeConnected ? "animate-pulse" : ""}`}
             />
-            {realtimeConnected ? "Supabase Realtime activo" : "Conectando Realtime..."}
+            <span className="sr-only lg:not-sr-only">
+              {realtimeConnected ? "Supabase Realtime activo" : "Conectando Realtime..."}
+            </span>
           </div>
         </header>
 
@@ -399,7 +443,7 @@ export default function HomePage() {
         )}
 
         {/* Área de mensajes */}
-        <div className="flex-1 overflow-y-auto px-6 py-6">
+        <div className="flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
           {messages.length === 0 ? (
             <div className="mx-auto flex max-w-2xl flex-col items-center justify-center py-14 text-center">
               <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
@@ -440,7 +484,7 @@ export default function HomePage() {
                     className={`flex ${isUser ? "justify-end" : "justify-start"}`}
                   >
                     <div
-                      className={`max-w-[90%] rounded-2xl px-5 py-4 ${
+                      className={`min-w-0 max-w-full break-words rounded-2xl px-3 py-4 sm:max-w-[90%] sm:px-5 ${
                         isUser
                           ? "bg-emerald-500 text-slate-950"
                           : "w-full border border-slate-800/90 bg-slate-900/70 text-slate-100"
@@ -488,7 +532,7 @@ export default function HomePage() {
         {/* Caja de envío de consulta */}
         <form
           onSubmit={handleSendQuestion}
-          className="border-t border-slate-800/80 bg-[#0b101d] px-6 py-4"
+          className="border-t border-slate-800/80 bg-[#0b101d] px-3 py-3 sm:px-6 sm:py-4"
         >
           <div className="mx-auto flex max-w-4xl flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3">
             <div
@@ -520,19 +564,19 @@ export default function HomePage() {
               </button>
             </div>
 
-            <div className="flex flex-1 items-center gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
               <input
                 type="text"
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 placeholder="Ej.: ¿Dónde saco el crédito más barato para un carro con 20% de inicial?"
                 disabled={sending}
-                className="flex-1 rounded-xl border border-slate-700/80 bg-slate-950 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                className="min-w-0 flex-1 rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-3 text-base text-white placeholder-slate-500 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
               />
               <button
                 type="submit"
                 disabled={sending || !question.trim()}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-emerald-500 px-3 sm:px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {sending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
