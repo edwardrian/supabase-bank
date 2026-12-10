@@ -3,10 +3,10 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 import logging
-import uuid
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from langsmith import uuid7
 
 from app.auth import get_current_user, get_supabase_repo
 from app.config import get_settings
@@ -183,7 +183,7 @@ async def submit_chat_query(
         conv = supabase_repo.create_conversation(user.id, title=question[:60])
         conversation_id = conv["id"]
 
-    langsmith_run_id = str(uuid.uuid4())
+    langsmith_run_id = str(uuid7())
     user_msg = supabase_repo.create_user_message(conversation_id, user.id, question)
     assistant_msg = supabase_repo.create_assistant_placeholder(
         conversation_id=conversation_id,

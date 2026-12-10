@@ -12,6 +12,7 @@ class BankAgentState(TypedDict, total=False):
     is_first_turn: bool
 
     # Entrada y memoria larga (Redis + Postgres)
+    messages: list[dict[str, str]]
     user_question: str
     summary: str
     recent_messages: list[dict[str, Any]]

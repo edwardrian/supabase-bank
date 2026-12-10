@@ -1,6 +1,7 @@
 "use client";
 
 import { ExternalLink, CheckCircle2, Globe, Sparkles } from "lucide-react";
+import { MarkdownText } from "@/components/MarkdownText";
 import type {
   BankComparisonData,
   EvaluationFeedback,
@@ -89,7 +90,9 @@ export function BankComparisonCard({
           </div>
           <ul className="list-disc space-y-1 pl-4 text-xs text-slate-300">
             {recommendations.map((rec, i) => (
-              <li key={i}>{rec}</li>
+              <li key={i}>
+                <MarkdownText content={rec} inline />
+              </li>
             ))}
           </ul>
         </div>

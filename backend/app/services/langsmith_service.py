@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
+
 from langsmith import Client as LangSmithClient
+from langsmith.address import agent_address
 
 from app.config import Settings, get_settings
 
@@ -14,6 +17,7 @@ class LangSmithFeedbackService:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         self._client: LangSmithClient | None = None
+        self._project_id_cache: str | None = None
 
     @property
     def enabled(self) -> bool:
@@ -30,6 +34,33 @@ class LangSmithFeedbackService:
             )
         return self._client
 
+    def _feedback_destination_kwargs(self) -> dict[str, Any]:
+        """Devuelve `address` o `session_id` requerido por LangSmith SmithDB para evitar warnings/fallos."""
+        if self.settings.langsmith_project.strip():
+            if not self._project_id_cache and self.client is not None:
+                try:
+                    project = self.client.read_project(
+                        project_name=self.settings.langsmith_project.strip()
+                    )
+                    self._project_id_cache = str(project.id)
+                except Exception:
+                    self._project_id_cache = None
+            if self._project_id_cache:
+                return {"session_id": self._project_id_cache}
+            return {}
+
+        if self.settings.langsmith_agent_id and self.settings.langsmith_agent_environment:
+            try:
+                return {
+                    "address": agent_address(
+                        self.settings.langsmith_agent_id,
+                        self.settings.langsmith_agent_environment,
+                    )
+                }
+            except Exception as exc:
+                logger.warning("Dirección de agente LangSmith inválida: %s", exc)
+        return {}
+
     def record_feedback(
         self,
         *,
@@ -44,11 +75,13 @@ class LangSmithFeedbackService:
         try:
             client = self.client
             assert client is not None
+            dest_kwargs = self._feedback_destination_kwargs()
             client.create_feedback(
                 run_id=run_id,
                 key=key,
                 score=score,
                 comment=comment or None,
+                **dest_kwargs,
             )
             return True
         except Exception as exc:

@@ -231,4 +231,10 @@ class BankGraphNodes:
             extracted_data=state.get("extracted_data", {}),
             evaluation_feedback=state.get("evaluation", {}),
         )
-        return {"summary": new_summary}
+        return {
+            "summary": new_summary,
+            "messages": [
+                {"role": "user", "content": state["user_question"]},
+                {"role": "assistant", "content": state.get("final_answer", "")},
+            ],
+        }

@@ -8,6 +8,7 @@ import { BankComparisonCard } from "@/components/BankComparisonCard";
 import { ConversationSidebar } from "@/components/ConversationSidebar";
 import { FeedbackBar } from "@/components/FeedbackBar";
 import { MagicLinkLogin } from "@/components/MagicLinkLogin";
+import { MarkdownText } from "@/components/MarkdownText";
 import { RealtimeProgress } from "@/components/RealtimeProgress";
 import {
   createConversation,
@@ -447,9 +448,7 @@ export default function HomePage() {
                         />
                       ) : (
                         <>
-                          <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-100">
-                            {msg.content}
-                          </div>
+                          <MarkdownText content={msg.content} />
 
                           <BankComparisonCard
                             data={msg.extracted_data}

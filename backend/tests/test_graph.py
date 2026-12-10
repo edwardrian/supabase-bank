@@ -17,6 +17,7 @@ from app.services.gemini_service import (
     _prepare_strict_json_schema,
     _strip_think_tags,
 )
+from app.services.langsmith_service import LangSmithFeedbackService
 from app.services.redis_memory import RedisConversationMemory
 from app.services.scraper_service import _is_scrapable_url
 
@@ -131,6 +132,9 @@ async def test_graph_happy_path_updates_memory_and_supabase():
     )
 
     assert "10.5%" in result["final_answer"]
+    assert len(result["messages"]) == 2
+    assert result["messages"][0]["role"] == "user"
+    assert result["messages"][1]["role"] == "assistant"
     assert gemini_service.refine_query.await_count == 1
     assert scraper_service.scrape_urls.await_count == 1
     assert redis_memory.save_turn.await_count == 1
@@ -268,3 +272,25 @@ async def test_cerebras_routing_and_fallback_behavior():
     svc_fallback = GeminiBankService(cfg_fallback)
     assert svc_fallback.use_cerebras is False
     assert svc_fallback.active_model_label == "gemini-3.1-flash-lite (Gemini)"
+
+
+def test_langsmith_feedback_uses_agent_address():
+    cfg = Settings(
+        langsmith_tracing=True,
+        langsmith_api_key="lsv2_test",
+        langsmith_project="",
+        langsmith_agent_id="supabase-banks",
+        langsmith_agent_environment="production",
+    )
+    ls = LangSmithFeedbackService(cfg)
+    mock_client = MagicMock()
+    ls._client = mock_client
+
+    ok = ls.record_feedback(run_id="01a261f9-095d-7577-8e92-0f8a1a245a3d", key="user_feedback", score=1.0)
+    assert ok is True
+    call_kwargs = mock_client.create_feedback.call_args.kwargs
+    assert call_kwargs["address"] == {
+        "kind": "AGENT",
+        "id": "supabase-banks",
+        "environment": "PRODUCTION",
+    }

@@ -98,6 +98,7 @@ async def run_bank_research_graph(
         "conversation_id": conversation_id,
         "message_id": message_id,
         "langsmith_run_id": langsmith_run_id,
+        "messages": [{"role": "user", "content": user_question}],
         "user_question": user_question,
         "retries": 0,
         "max_retries": cfg.max_graph_retries,
@@ -106,6 +107,9 @@ async def run_bank_research_graph(
     run_config = {
         "run_id": langsmith_run_id,
         "run_name": "bank_research_workflow",
+        "configurable": {
+            "thread_id": conversation_id,
+        },
         "tags": [
             "bank-scraper",
             "crawl4ai",
@@ -116,6 +120,8 @@ async def run_bank_research_graph(
             cfg.langsmith_agent_environment,
         ],
         "metadata": {
+            "thread_id": conversation_id,
+            "session_id": conversation_id,
             "user_id": user_id,
             "conversation_id": conversation_id,
             "message_id": message_id,

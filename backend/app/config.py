@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     langsmith_tracing: bool = True
     langsmith_endpoint: str = "https://api.smith.langchain.com"
     langsmith_api_key: str = ""
+    langsmith_project: str = ""
     langsmith_agent_id: str = "supabase-banks"
     langsmith_agent_environment: str = "local"
 
@@ -71,8 +72,15 @@ class Settings(BaseSettings):
             os.environ["LANGSMITH_TRACING"] = "true"
             os.environ["LANGSMITH_ENDPOINT"] = self.langsmith_endpoint
             os.environ["LANGSMITH_API_KEY"] = self.langsmith_api_key
-            os.environ["LANGSMITH_AGENT_ID"] = self.langsmith_agent_id
-            os.environ["LANGSMITH_AGENT_ENVIRONMENT"] = self.langsmith_agent_environment
+            # LangSmith SDK prohíbe definir LANGSMITH_PROJECT y LANGSMITH_AGENT_* a la vez
+            if self.langsmith_project.strip():
+                os.environ["LANGSMITH_PROJECT"] = self.langsmith_project.strip()
+                os.environ.pop("LANGSMITH_AGENT_ID", None)
+                os.environ.pop("LANGSMITH_AGENT_ENVIRONMENT", None)
+            else:
+                os.environ.pop("LANGSMITH_PROJECT", None)
+                os.environ["LANGSMITH_AGENT_ID"] = self.langsmith_agent_id
+                os.environ["LANGSMITH_AGENT_ENVIRONMENT"] = self.langsmith_agent_environment
         else:
             os.environ["LANGSMITH_TRACING"] = "false"
 
