@@ -29,6 +29,16 @@ TModel = TypeVar("TModel", bound=BaseModel)
 
 _THINK_TAG_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", flags=re.IGNORECASE)
+_SITE_OP_RE = re.compile(r"\bsite:\S+", flags=re.IGNORECASE)
+_BOOL_OP_RE = re.compile(r"\b(?:OR|AND)\b")
+
+
+def _sanitize_search_query(query: str) -> str:
+    """Elimina operadores `site:` / `OR` y recorta queries demasiado largas que rompen Google Search Grounding."""
+    cleaned = _SITE_OP_RE.sub("", query or "")
+    cleaned = _BOOL_OP_RE.sub(" ", cleaned)
+    words = cleaned.split()
+    return " ".join(words[:14]).strip()
 
 
 def _strip_think_tags(text: str) -> str:
@@ -281,13 +291,14 @@ class GeminiBankService:
         extraction_instructions: str,
     ) -> dict[str, Any]:
         """Usa Gemini con Google Search Grounding para descubrir URLs bancarias reales."""
-        prompt = GROUNDED_SEARCH_PROMPT.format(
-            refined_query=refined_query,
-            country=country,
-            extraction_instructions=extraction_instructions,
-        )
+        clean_query = _sanitize_search_query(refined_query) or refined_query
 
-        def _call() -> dict[str, Any]:
+        def _run_grounding(query_text: str) -> dict[str, Any]:
+            prompt = GROUNDED_SEARCH_PROMPT.format(
+                refined_query=query_text,
+                country=country,
+                extraction_instructions=extraction_instructions,
+            )
             started = time.perf_counter()
             response = self.client.models.generate_content(
                 model=self.settings.gemini_model,
@@ -296,12 +307,6 @@ class GeminiBankService:
                     tools=[types.Tool(google_search=types.GoogleSearch())],
                     temperature=0.2,
                 ),
-            )
-            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
-            logger.info(
-                "LLM[search_with_grounding] provider=gemini model=%s latency_ms=%.1f",
-                self.settings.gemini_model,
-                elapsed_ms,
             )
             chunks: list[dict[str, str]] = []
             web_queries: list[str] = []
@@ -323,11 +328,35 @@ class GeminiBankService:
                                 }
                             )
 
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+            logger.info(
+                "LLM[search_with_grounding] provider=gemini model=%s latency_ms=%.1f chunks=%d query=%r",
+                self.settings.gemini_model,
+                elapsed_ms,
+                len(chunks),
+                query_text,
+            )
             return {
                 "grounding_summary": (response.text or "").strip(),
                 "web_search_queries": web_queries,
                 "grounding_chunks": chunks,
             }
+
+        def _call() -> dict[str, Any]:
+            result = _run_grounding(clean_query)
+            if not result["grounding_chunks"]:
+                # Fallback con consulta más simple para forzar resultados web reales
+                simple_words = [w for w in clean_query.split() if len(w) > 2][:6]
+                fallback_query = " ".join(simple_words)
+                if country and country.lower() not in fallback_query.lower():
+                    fallback_query = f"{fallback_query} {country}"
+                fallback_query = f"{fallback_query} bancos tasas requisitos".strip()
+                if fallback_query != clean_query:
+                    logger.info("Grounding devolvió 0 chunks; reintentando con query simplificada: %r", fallback_query)
+                    retry_res = _run_grounding(fallback_query)
+                    if retry_res["grounding_chunks"]:
+                        return retry_res
+            return result
 
         return await asyncio.to_thread(_call)
 
