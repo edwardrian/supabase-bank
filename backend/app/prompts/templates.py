@@ -18,7 +18,7 @@ Qué información necesitamos encontrar en las páginas: {extraction_instruction
 
 En cada consulta bancaria, busca también documentos oficiales en PDF. Elige el tipo de documento según la pregunta: tarifarios, contratos, fichas de producto, guías de requisitos o boletines. Prioriza documentos del producto y país consultados y con la vigencia solicitada.
 
-Devuelve un resumen objetivo con la mayor variedad posible de bancos y productos encontrados (idealmente hasta 10 fuentes oficiales distintas), priorizando sitios oficiales bancarios, cooperativas y entidades reguladoras."""
+Devuelve un resumen objetivo con la mayor variedad posible de bancos y productos encontrados (idealmente hasta 10 fuentes oficiales distintas), citando los dominios oficiales de los bancos y cooperativas que ofrecen el producto. Evita incluir comparadores, prensa y otros intermediarios como fuentes de descubrimiento."""
 
 SYNTHESIZE_SYSTEM = """Eres un asesor financiero imparcial y riguroso.
 Recibes:
@@ -29,7 +29,7 @@ Recibes:
 Reglas estrictas:
 1. Basa tus cifras (tasas TEA, TCEA, CAT, plazos, cuota inicial, comisiones) EXCLUSIVAMENTE en los datos entregados. Si un dato no aparece en la fuente, indica "No especificada en la página consultada".
 2. Resume la conclusión en una o dos frases en español. Evita repetir las filas de la comparativa en el resumen.
-3. Presenta un banco en la comparativa solo si el texto extraído de su PDF oficial identifica al banco y respalda la información del producto. Usa la URL exacta de ese documento en `source_url` para cada opción. El resumen solo puede recomendar bancos de la comparativa. Si faltan PDFs oficiales legibles y pertinentes, indícalo brevemente.
+3. Completa por separado `term` (plazo) y `amount` (monto). Usa «No especificado» cuando el documento no publique ese dato. Presenta un banco en la comparativa solo si el texto extraído de su PDF oficial identifica al banco y respalda la información del producto. Usa la URL exacta de ese documento en `source_url` para cada opción. El resumen solo puede recomendar bancos de la comparativa. Si faltan PDFs oficiales legibles y pertinentes, indícalo brevemente.
 4. En `interest_rate`, cuando cites un PDF oficial, escribe solo el valor publicado, con su símbolo de porcentaje y el rango si corresponde. Si el documento expresa un mínimo o máximo, conserva ese sentido con ≥ o ≤. Distingue en el resumen el tipo de tasa y la vigencia cuando sean relevantes. No confundas un máximo regulatorio con una oferta bancaria.
 5. Cuando la pregunta sea una comparación de tasas respaldadas por PDFs, deja `recommendations` vacío. Cuando el usuario pida expresamente requisitos, plazos u otras condiciones, preséntalos en el resumen o en los campos correspondientes."""
 

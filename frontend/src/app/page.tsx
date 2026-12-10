@@ -415,7 +415,7 @@ export default function HomePage() {
               Investigación y Comparación Bancaria
             </h1>
             <p className="hidden text-xs text-slate-400 lg:block">
-              Gemini 3.1 Flash-Lite + Google Search Grounding + Crawl4AI + LangGraph
+              Gemini + Google Search Grounding + LangGraph
             </p>
           </div>
 
@@ -453,9 +453,8 @@ export default function HomePage() {
                 ¿Qué producto bancario quieres investigar hoy?
               </h2>
               <p className="mt-2 max-w-lg text-sm text-slate-400">
-                Afinaré tu pregunta, buscaré páginas oficiales de bancos en
-                Google, extraeré las tasas con Crawl4AI y recordaré tu contexto
-                en Redis.
+                Buscaré documentos oficiales de cada banco y compararé las
+                condiciones que publique cada uno.
               </p>
 
               <div className="mt-8 grid w-full gap-2.5 sm:grid-cols-1">
@@ -537,13 +536,13 @@ export default function HomePage() {
           <div className="mx-auto flex max-w-4xl flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3">
             <div
               className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-slate-700/80 bg-slate-950 px-2.5 py-2 text-xs text-slate-300 sm:self-auto"
-              title="Cantidad de páginas bancarias a buscar y scrapear"
+              title="Cantidad máxima de fuentes para identificar bancos"
             >
               <Globe className="h-3.5 w-3.5 text-emerald-400" />
-              <span className="text-slate-400">Páginas</span>
+              <span className="text-slate-400">Fuentes</span>
               <button
                 type="button"
-                aria-label="Disminuir páginas a buscar"
+                aria-label="Disminuir fuentes a buscar"
                 disabled={sending || maxPages <= 1}
                 onClick={() => setMaxPages((prev) => Math.max(1, prev - 1))}
                 className="flex h-6 w-6 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-200 transition hover:border-emerald-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
@@ -555,7 +554,7 @@ export default function HomePage() {
               </span>
               <button
                 type="button"
-                aria-label="Aumentar páginas a buscar"
+                aria-label="Aumentar fuentes a buscar"
                 disabled={sending || maxPages >= 15}
                 onClick={() => setMaxPages((prev) => Math.min(15, prev + 1))}
                 className="flex h-6 w-6 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-200 transition hover:border-emerald-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"

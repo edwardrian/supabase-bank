@@ -290,6 +290,7 @@ class GeminiBankService:
         country: str,
         extraction_instructions: str,
         pdf_only: bool = False,
+        bank_domain: str | None = None,
     ) -> dict[str, Any]:
         """Usa Gemini con Google Search Grounding para descubrir URLs bancarias reales."""
         clean_query = _sanitize_search_query(refined_query) or refined_query
@@ -301,13 +302,17 @@ class GeminiBankService:
                 extraction_instructions=extraction_instructions,
             )
             if pdf_only:
+                site_filter = f" site:{bank_domain}" if bank_domain else ""
                 prompt += (
-                    "\nPara esta búsqueda complementaria, ejecuta en Google la consulta "
-                    f"`{query_text} filetype:pdf`. "
-                    "Añade términos del tipo de documento pertinente si ayudan a encontrarlo. "
-                    "Busca documentos de varios bancos distintos y cita el PDF oficial vigente de cada banco "
-                    "que corresponda al producto y país."
+                    "\nEjecuta en Google esta búsqueda de documentos: "
+                    f"`{query_text} filetype:pdf{site_filter}`. "
+                    "Añade términos del documento pertinente, como tarifario o ficha de producto."
                 )
+                if bank_domain:
+                    prompt += (
+                        f" Cita exclusivamente PDFs publicados en {bank_domain} para el producto indicado. "
+                        "El dominio debe pertenecer a la entidad financiera que ofrece el producto."
+                    )
             started = time.perf_counter()
             response = self.client.models.generate_content(
                 model=self.settings.gemini_model,

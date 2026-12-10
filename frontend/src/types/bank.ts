@@ -29,7 +29,9 @@ export interface BankOption {
   bank_name: string;
   product_name: string;
   interest_rate: string;
-  term_and_amount: string;
+  term?: string;
+  amount?: string;
+  term_and_amount?: string;
   key_requirements: string;
   source_url: string;
 }

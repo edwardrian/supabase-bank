@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
+import asyncio
+
 import pytest
 
 from app.config import Settings
@@ -19,7 +21,7 @@ from app.services.gemini_service import (
 )
 from app.services.langsmith_service import LangSmithFeedbackService
 from app.services.redis_memory import RedisConversationMemory
-from app.services.scraper_service import _is_scrapable_url
+from app.services.scraper_service import BankScraperService, _is_scrapable_url
 
 
 def _make_mocks(eval_results: list[EvaluationResult]):
@@ -47,60 +49,66 @@ def _make_mocks(eval_results: list[EvaluationResult]):
             conversation_title="Crédito vehicular más barato",
         )
     )
-    async def search_sources(*, refined_query, country, extraction_instructions, pdf_only=False):
+    domains = {
+        "banco-ejemplo.pe": "Banco Ejemplo",
+        "otro-banco.pe": "Otro Banco",
+    }
+
+    async def search_sources(*, refined_query, country, extraction_instructions, pdf_only=False, bank_domain=None):
         if pdf_only:
             return {
-                "grounding_summary": "",
-                "web_search_queries": [f"{refined_query} filetype:pdf"],
+                "web_search_queries": [f"{refined_query} filetype:pdf site:{bank_domain}"],
                 "grounding_chunks": [
-                    {"uri": "https://banco-ejemplo.pe/tarifario.pdf", "title": "Tarifario"},
-                    {"uri": "https://otro-banco.pe/tarifario.pdf", "title": "Otro banco"},
+                    {"uri": f"https://{bank_domain}/tarifario.pdf", "title": domains[bank_domain]},
                 ],
             }
         return {
-            "grounding_summary": "BCP y BBVA ofrecen créditos vehiculares.",
-            "web_search_queries": ["credito vehicular tasas Peru"],
-            "grounding_chunks": [{"uri": "https://banco-ejemplo.pe/vehicular", "title": "Banco Ejemplo"}],
+            "grounding_summary": "",
+            "web_search_queries": [refined_query],
+            "grounding_chunks": [
+                {"uri": f"https://{domain}/vehicular", "title": name}
+                for domain, name in domains.items()
+            ],
         }
 
-    gemini_service.search_with_grounding = AsyncMock(side_effect=search_sources)
-    gemini_service.synthesize_answer = AsyncMock(
-        return_value=BankComparisonData(
-            summary_answer="Banco Ejemplo ofrece una TEA desde 10.5% hasta 60 meses.",
-            options=[
-                BankOption(
-                    bank_name="Banco Ejemplo",
-                    product_name="Crédito Vehicular",
-                    interest_rate="TEA desde 10.5%",
-                    term_and_amount="Hasta 60 meses, 20% inicial",
-                    key_requirements="Ingresos mínimos S/ 2,500",
-                    source_url="https://banco-ejemplo.pe/tarifario.pdf",
-                )
-            ],
-            recommendations=["Comparar TCEA incluyendo seguro vehicular"],
+    async def extract_option(*, scraped_pages, **kwargs):
+        (page,) = scraped_pages
+        return BankComparisonData(
+            summary_answer="Tasa publicada en el tarifario.",
+            options=[BankOption(
+                bank_name=page["bank_name"],
+                product_name="Crédito Vehicular",
+                interest_rate="10.5%",
+                term="60 meses",
+                amount="S/ 40,000",
+                key_requirements="Ingresos mínimos S/ 2,500",
+                source_url=page["url"],
+            )],
         )
-    )
+
+    gemini_service.search_with_grounding = AsyncMock(side_effect=search_sources)
+    gemini_service.synthesize_answer = AsyncMock(side_effect=extract_option)
     gemini_service.evaluate_response = AsyncMock(side_effect=eval_results)
     gemini_service.update_summary = AsyncMock(
         return_value="Usuario busca crédito vehicular en Perú. Ya comparó Banco Ejemplo (TEA 10.5%)."
     )
 
     scraper_service = MagicMock()
-    async def resolve_sources(chunks, max_urls=None, *, pdf_only=False):
+    async def resolve_sources(chunks, max_urls=None, *, pdf_only=False, bank_domain=None):
         return [{"url": chunk["uri"], "bank_name": chunk["title"]} for chunk in chunks]
 
-    scraper_service.resolve_grounding_urls = AsyncMock(side_effect=resolve_sources)
-    scraper_service.scrape_urls = AsyncMock(
-        return_value=[
+    async def read_sources(*, targets, **kwargs):
+        return [
             {
-                "url": "https://banco-ejemplo.pe/tarifario.pdf",
-                "bank_name": "Banco Ejemplo",
-                "raw_markdown": "# Crédito Vehicular\nTEA desde 10.5%, plazo hasta 60 meses.",
+                **target,
+                "raw_markdown": "Crédito Vehicular, TEA 10.5%, 60 meses, S/ 40,000",
                 "scrape_status": "success",
-                "error_message": None,
             }
+            for target in targets
         ]
-    )
+
+    scraper_service.resolve_grounding_urls = AsyncMock(side_effect=resolve_sources)
+    scraper_service.scrape_urls = AsyncMock(side_effect=read_sources)
 
     langsmith_service = MagicMock()
     langsmith_service.record_feedback.return_value = True
@@ -152,33 +160,51 @@ async def test_graph_happy_path_updates_memory_and_supabase(refined_query, produ
         }
     )
 
-    assert "10.5%" in result["final_answer"]
+    assert "2 bancos" in result["final_answer"]
     assert len(result["messages"]) == 2
     assert result["messages"][0]["role"] == "user"
     assert result["messages"][1]["role"] == "assistant"
     assert gemini_service.refine_query.await_count == 1
     assert scraper_service.resolve_grounding_urls.await_args_list[0].kwargs["max_urls"] == 6
-    assert gemini_service.search_with_grounding.await_args.kwargs["pdf_only"] is True
-    targets = scraper_service.scrape_urls.await_args.kwargs["targets"]
-    assert [target["url"] for target in targets[:2]] == [
+    assert {call.kwargs["bank_domain"] for call in gemini_service.search_with_grounding.await_args_list[1:]} == {
+        "banco-ejemplo.pe", "otro-banco.pe",
+    }
+    options = result["extracted_data"]["options"]
+    assert [option["source_url"] for option in options] == [
         "https://banco-ejemplo.pe/tarifario.pdf",
         "https://otro-banco.pe/tarifario.pdf",
     ]
-    assert scraper_service.scrape_urls.await_count == 1
+    assert all(option["term"] == "60 meses" and option["amount"] == "S/ 40,000" for option in options)
+    assert scraper_service.scrape_urls.await_count == 2
     assert redis_memory.save_turn.await_count == 1
     assert supabase_repo.update_conversation_memory.called
     assert langsmith_service.record_feedback.called
 
 
 @pytest.mark.asyncio
-async def test_comparison_omits_banks_without_a_read_pdf():
+async def test_parallel_bank_research_keeps_other_bank_when_pdf_fails():
     supabase, memory, gemini, scraper, langsmith = _make_mocks([])
-    comparison = gemini.synthesize_answer.return_value
-    verified = comparison.options[0]
-    comparison.options.extend([
-        verified.model_copy(update={"source_url": "https://otro-banco.pe/prestamo"}),
-        verified.model_copy(update={"source_url": "https://otro-banco.pe/tarifario.pdf"}),
-    ])
+    started = set()
+    both_started = asyncio.Event()
+    original_search = gemini.search_with_grounding.side_effect
+    original_read = scraper.scrape_urls.side_effect
+
+    async def coordinated_search(**kwargs):
+        domain = kwargs["bank_domain"]
+        started.add(domain)
+        if len(started) == 2:
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), timeout=1)
+        return await original_search(**kwargs)
+
+    async def read_with_failure(**kwargs):
+        pages = await original_read(**kwargs)
+        if pages[0]["url"].startswith("https://otro-banco.pe/"):
+            pages[0].update(scrape_status="failed", raw_markdown=None)
+        return pages
+
+    gemini.search_with_grounding.side_effect = coordinated_search
+    scraper.scrape_urls.side_effect = read_with_failure
     nodes = BankGraphNodes(
         supabase_repo=supabase,
         redis_memory=memory,
@@ -186,18 +212,24 @@ async def test_comparison_omits_banks_without_a_read_pdf():
         scraper_service=scraper,
         langsmith_service=langsmith,
     )
-
-    result = await nodes.synthesize_answer({
+    state = {
         "message_id": "msg-1",
+        "user_id": "user-1",
         "user_question": "Compara créditos",
+        "refined_query": "crédito vehicular Perú",
         "extraction_instructions": "Extraer la tasa",
-        "scraped_pages": [
-            *scraper.scrape_urls.return_value,
-            {"url": "https://otro-banco.pe/tarifario.pdf", "scrape_status": "failed"},
+        "candidate_urls": [
+            {"url": "https://banco-ejemplo.pe/vehicular", "bank_name": "Banco Ejemplo"},
+            {"url": "https://otro-banco.pe/vehicular", "bank_name": "Otro Banco"},
         ],
-    })
+    }
 
-    assert result["extracted_data"]["options"] == [verified.model_dump()]
+    scraped = await nodes.scrape_banks(state)
+    result = await nodes.synthesize_answer({**state, **scraped})
+
+    assert started == {"banco-ejemplo.pe", "otro-banco.pe"}
+    assert [row["bank_name"] for row in result["extracted_data"]["options"]] == ["Banco Ejemplo"]
+    assert gemini.synthesize_answer.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -262,6 +294,23 @@ async def test_redis_memory_falls_back_gracefully_when_offline():
     assert loaded["summary"] == "Resumen persistido en Postgres"
     assert len(loaded["recent_messages"]) == 1
     await memory.close()
+
+
+@pytest.mark.asyncio
+async def test_bank_pdf_resolution_is_scoped_to_the_bank_domain():
+    scraper = BankScraperService()
+    urls = [
+        "https://banco.pe/creditos",
+        "https://otro-banco.pe/tarifario.pdf",
+        "https://documentos.banco.pe/Tarifario.PDF?version=2",
+    ]
+    resolved = await scraper.resolve_grounding_urls(
+        [{"uri": url} for url in urls],
+        max_urls=2,
+        pdf_only=True,
+        bank_domain="banco.pe",
+    )
+    assert [source["url"] for source in resolved] == [urls[2]]
 
 
 def test_is_scrapable_url_accepts_web_and_pdf_sources():

@@ -86,6 +86,7 @@ class BankScraperService:
         max_urls: int | None = None,
         *,
         pdf_only: bool = False,
+        bank_domain: str | None = None,
     ) -> list[dict[str, str]]:
         """Sigue redirects de vertexaisearch.cloud.google.com para obtener las URLs reales."""
         limit = max_urls or self.settings.max_urls_to_scrape
@@ -114,6 +115,10 @@ class BankScraperService:
                         return None
 
             if not _is_scrapable_url(final_url) or (pdf_only and not is_pdf_url(final_url)):
+                return None
+
+            host = (urlparse(final_url).hostname or "").removeprefix("www.")
+            if bank_domain and host != bank_domain and not host.endswith(f".{bank_domain}"):
                 return None
 
             return {

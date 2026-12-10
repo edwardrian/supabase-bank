@@ -56,7 +56,8 @@ export function BankComparisonCard({
                   <th className="px-4 py-2.5 font-medium">Banco / Producto</th>
                   <th className="px-4 py-2.5 font-medium">Tasa</th>
                   <th scope="col" className="px-4 py-2.5 font-medium">PDF oficial</th>
-                  <th scope="col" className="px-4 py-2.5 font-medium">Plazo / Monto</th>
+                  <th scope="col" className="px-4 py-2.5 font-medium">Plazo</th>
+                  <th scope="col" className="px-4 py-2.5 font-medium">Monto</th>
                   <th scope="col" className="px-4 py-2.5 font-medium">Requisitos</th>
                   {showWebSource && (
                     <th scope="col" className="px-4 py-2.5 font-medium">Fuente web</th>
@@ -84,9 +85,20 @@ export function BankComparisonCard({
                         <span className="text-slate-500">—</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-slate-300">
-                      {opt.term_and_amount}
-                    </td>
+                    {opt.term || opt.amount || !opt.term_and_amount ? (
+                      <>
+                        <td className="px-4 py-3 text-slate-300">
+                          {opt.term || "No especificado"}
+                        </td>
+                        <td className="px-4 py-3 text-slate-300">
+                          {opt.amount || "No especificado"}
+                        </td>
+                      </>
+                    ) : (
+                      <td colSpan={2} className="px-4 py-3 text-slate-300">
+                        {opt.term_and_amount}
+                      </td>
+                    )}
                     <td className="max-w-xs px-4 py-3 text-slate-300">
                       {opt.key_requirements}
                     </td>

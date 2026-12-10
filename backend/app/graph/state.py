@@ -33,6 +33,7 @@ class BankAgentState(TypedDict, total=False):
 
     # Paso 3: Scraping con Crawl4AI
     scraped_pages: list[dict[str, Any]]
+    bank_options: list[dict[str, Any]]
 
     # Paso 4: Síntesis comparativa
     final_answer: str

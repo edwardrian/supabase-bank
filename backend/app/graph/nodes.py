@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 from urllib.parse import urlparse
 
 from app.graph.state import BankAgentState
+from app.models import BankComparisonData, BankOption
 from app.services.gemini_service import GeminiBankService
 from app.services.langsmith_service import LangSmithFeedbackService
 from app.services.redis_memory import RedisConversationMemory
@@ -109,53 +111,6 @@ class BankGraphNodes:
             max_urls=state.get("max_urls"),
         )
 
-        limit = state.get("max_urls")
-        pdf_hosts = {
-            urlparse(source["url"]).hostname for source in candidate_urls if is_pdf_url(source["url"])
-        }
-        web_hosts = {
-            urlparse(source["url"]).hostname for source in candidate_urls if not is_pdf_url(source["url"])
-        }
-        if not pdf_hosts or web_hosts - pdf_hosts:
-            self.supabase.update_assistant_message(
-                state["message_id"],
-                status="searching",
-                status_detail="Buscando documentos bancarios oficiales en PDF...",
-            )
-            try:
-                pdf_search = await self.gemini.search_with_grounding(
-                    refined_query=state["refined_query"],
-                    country=state.get("country", "Latinoamérica"),
-                    extraction_instructions=state["extraction_instructions"],
-                    pdf_only=True,
-                )
-                pdf_sources = await self.scraper.resolve_grounding_urls(
-                    pdf_search["grounding_chunks"], max_urls=limit, pdf_only=True,
-                )
-                search_res = {
-                    **search_res,
-                    "web_search_queries": search_res.get("web_search_queries", []) + pdf_search["web_search_queries"],
-                    "grounding_chunks": search_res.get("grounding_chunks", []) + pdf_search["grounding_chunks"],
-                }
-                if pdf_sources:
-                    unique_sources = {
-                        source["url"]: source for source in [*pdf_sources, *candidate_urls]
-                    }
-                    pdf_by_host = {}
-                    for source in unique_sources.values():
-                        if is_pdf_url(source["url"]):
-                            host = urlparse(source["url"]).hostname
-                            pdf_by_host.setdefault(host, source)
-                    preferred_pdfs = list(pdf_by_host.values())
-                    preferred_urls = {source["url"] for source in preferred_pdfs}
-                    remaining_sources = [
-                        source for source in unique_sources.values()
-                        if source["url"] not in preferred_urls
-                    ]
-                    candidate_urls = (preferred_pdfs + remaining_sources)[:limit]
-            except Exception:
-                logger.warning("Falló la búsqueda de documentos bancarios en PDF", exc_info=True)
-
         return {
             "grounding_summary": search_res.get("grounding_summary", ""),
             "web_search_queries": search_res.get("web_search_queries", []),
@@ -164,71 +119,125 @@ class BankGraphNodes:
         }
 
     async def scrape_banks(self, state: BankAgentState) -> dict[str, Any]:
-        targets = state.get("candidate_urls", [])
-        count = len(targets)
-        pdf_count = sum(is_pdf_url(target["url"]) for target in targets)
-        detail = (
-            f"Consultando {count} fuentes bancarias ({pdf_count} PDF)..."
-            if count > 0
-            else "No se resolvieron URLs directas; usando datos verificados de Google Search Grounding..."
-        )
+        by_domain: dict[str, list[dict[str, str]]] = {}
+        for source in state.get("candidate_urls", []):
+            domain = (urlparse(source["url"]).hostname or "").removeprefix("www.")
+            if domain:
+                by_domain.setdefault(domain, []).append(source)
+
         self.supabase.update_assistant_message(
             state["message_id"],
             status="scraping",
-            status_detail=detail,
+            status_detail=f"Buscando y leyendo PDFs en paralelo para {len(by_domain)} dominios candidatos...",
         )
 
-        scraped = await self.scraper.scrape_urls(
-            targets=targets,
+        semaphore = asyncio.Semaphore(4)
+
+        async def research(domain: str, sources: list[dict[str, str]]):
+            async with semaphore:
+                return await self._research_bank(state, domain, sources)
+
+        results = await asyncio.gather(*(
+            research(domain, sources) for domain, sources in by_domain.items()
+        ), return_exceptions=True)
+        pages = []
+        options: list[dict[str, Any]] = []
+        search_queries = list(state.get("web_search_queries", []))
+        for domain, result in zip(by_domain, results):
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+            if isinstance(result, BaseException):
+                logger.warning("Falló la investigación de %s: %s", domain, result)
+                continue
+            bank_pages, option, queries = result
+            pages.extend(bank_pages)
+            search_queries.extend(queries)
+            if option:
+                options.append(option.model_dump())
+
+        return {"scraped_pages": pages, "bank_options": options, "web_search_queries": search_queries}
+
+    async def _research_bank(
+        self, state: BankAgentState, domain: str, sources: list[dict[str, str]],
+    ) -> tuple[list[dict[str, Any]], BankOption | None, list[str]]:
+        queries = []
+        pdf_sources = [source for source in sources if is_pdf_url(source["url"])]
+        try:
+            search = await self.gemini.search_with_grounding(
+                refined_query=state["refined_query"],
+                country=state.get("country", "Latinoamérica"),
+                extraction_instructions=state["extraction_instructions"],
+                pdf_only=True,
+                bank_domain=domain,
+            )
+            queries = search["web_search_queries"]
+            found = await self.scraper.resolve_grounding_urls(
+                search["grounding_chunks"], max_urls=2, pdf_only=True, bank_domain=domain,
+            )
+            pdf_sources = list({
+                source["url"]: source for source in [*found, *pdf_sources]
+            }.values())
+        except Exception:
+            logger.warning("Falló la búsqueda PDF para %s", domain, exc_info=True)
+
+        if not pdf_sources:
+            return [], None, queries
+
+        pages = await self.scraper.scrape_urls(
+            targets=pdf_sources[:2],
             message_id=state["message_id"],
             user_id=state["user_id"],
         )
-        return {"scraped_pages": scraped}
+        readable = [
+            page for page in pages if page.get("scrape_status") in ("success", "cached")
+            and page.get("raw_markdown")
+        ]
+        if not readable:
+            return pages, None, queries
+
+        try:
+            comparison = await self.gemini.synthesize_answer(
+                question=state["user_question"],
+                summary=state.get("summary", ""),
+                recent_messages=state.get("recent_messages", []),
+                extraction_instructions=(
+                    f"{state['extraction_instructions']}\n"
+                    f"Evalúa solo el banco que opera oficialmente el dominio {domain}. "
+                    "Devuelve como máximo una opción para el producto solicitado. "
+                    "Si el dominio no pertenece al banco, o el PDF no respalda el producto, devuelve cero opciones."
+                ),
+                scraped_pages=readable,
+                grounding_summary="",
+            )
+        except Exception:
+            logger.warning("Falló la extracción para %s", domain, exc_info=True)
+            return pages, None, queries
+
+        readable_urls = {page["url"] for page in readable}
+        option = next((row for row in comparison.options if row.source_url in readable_urls), None)
+        return pages, option, queries
 
     async def synthesize_answer(self, state: BankAgentState) -> dict[str, Any]:
-        model_label = self._model_label()
         self.supabase.update_assistant_message(
             state["message_id"],
             status="analyzing",
-            status_detail=f"Extrayendo tasas, requisitos y comparando bancos con {model_label}...",
+            status_detail="Reuniendo las filas respaldadas por PDFs oficiales...",
         )
 
-        scraped_pages = state.get("scraped_pages", [])
-        read_pdf_urls = {
-            page["url"] for page in scraped_pages
-            if is_pdf_url(page["url"])
-            and page.get("scrape_status") in ("success", "cached")
-            and page.get("raw_markdown")
-        }
+        by_bank: dict[str, BankOption] = {}
+        for data in state.get("bank_options", []):
+            option = BankOption.model_validate(data)
+            by_bank.setdefault(" ".join(option.bank_name.casefold().split()), option)
+        options = list(by_bank.values())
+        if len(options) > 1:
+            summary = f"Encontré {len(options)} bancos con información del producto respaldada por PDFs oficiales."
+        elif options:
+            summary = f"Solo encontré un PDF aplicable, de {options[0].bank_name}. La evidencia disponible no permite comparar bancos."
+        else:
+            summary = "No encontré PDFs oficiales legibles que respaldaran una opción para esta consulta."
 
-        comparison = await self.gemini.synthesize_answer(
-            question=state["user_question"],
-            summary=state.get("summary", ""),
-            recent_messages=state.get("recent_messages", []),
-            extraction_instructions=state["extraction_instructions"],
-            scraped_pages=scraped_pages,
-            grounding_summary=state.get("grounding_summary", ""),
-        )
-
-        verified_options = [
-            option for option in comparison.options if option.source_url in read_pdf_urls
-        ]
-        if len(verified_options) != len(comparison.options):
-            summary = (
-                "La tabla incluye los bancos con información extraída de un PDF oficial."
-                if verified_options
-                else "No encontré un PDF oficial legible que respaldara las opciones para esta consulta."
-            )
-            comparison = comparison.model_copy(update={
-                "options": verified_options,
-                "summary_answer": summary,
-                "recommendations": [],
-            })
-
-        return {
-            "final_answer": comparison.summary_answer,
-            "extracted_data": comparison.model_dump(),
-        }
+        comparison = BankComparisonData(summary_answer=summary, options=options)
+        return {"final_answer": summary, "extracted_data": comparison.model_dump()}
 
     async def evaluate_response(self, state: BankAgentState) -> dict[str, Any]:
         self.supabase.update_assistant_message(

@@ -34,9 +34,9 @@ class BankOption(BaseModel):
     interest_rate: str = Field(
         description="Valor porcentual publicado, con rango o límite si corresponde, o 'No especificada'."
     )
-    term_and_amount: str = Field(
-        description="Plazos, montos o cuota inicial mencionados."
-    )
+    term: str = Field(default="", description="Plazo o rango de plazos del producto.")
+    amount: str = Field(default="", description="Monto o rango de montos del producto, con moneda.")
+    term_and_amount: str = Field(default="", description="Campo histórico. Déjalo vacío si completas plazo y monto.")
     key_requirements: str = Field(
         description="Requisitos, comisiones o condiciones destacadas."
     )

@@ -14,7 +14,7 @@ import type { MessageStatus, ScrapedPage } from "@/types/bank";
 const STEPS: { key: MessageStatus; label: string }[] = [
   { key: "refining", label: "Afinar consulta" },
   { key: "searching", label: "Google Grounding" },
-  { key: "scraping", label: "Crawl4AI" },
+  { key: "scraping", label: "PDF por banco" },
   { key: "analyzing", label: "Comparar tasas" },
   { key: "evaluating", label: "Evaluar calidad" },
 ];
