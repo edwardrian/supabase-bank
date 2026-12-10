@@ -41,9 +41,10 @@ class Settings(BaseSettings):
 
     # Scraping & Graph settings
     scrape_cache_hours: int = 6
-    max_urls_to_scrape: int = 3
+    max_urls_to_scrape: int = 10
+    scrape_concurrency: int = 4
     scrape_timeout_seconds: int = 25
-    max_markdown_chars_per_page: int = 14000
+    max_markdown_chars_per_page: int = 8000
     max_graph_retries: int = 1
 
     # CORS

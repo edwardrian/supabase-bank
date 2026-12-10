@@ -99,20 +99,35 @@ class BankScraperService:
         deduped: list[dict[str, str]] = []
         seen_urls: set[str] = set()
         seen_hosts: set[str] = set()
+        overflow: list[dict[str, str]] = []
 
+        # Pasada 1: priorizar diversidad de bancos (1 URL principal por dominio primero)
         for item in resolved_raw:
             if not item:
                 continue
             url = item["url"].rstrip("/")
             host = urlparse(url).netloc.lower()
-            # Priorizar diversidad de bancos (1 URL principal por dominio primero)
-            if url in seen_urls or host in seen_hosts:
+            if url in seen_urls:
+                continue
+            if host in seen_hosts:
+                overflow.append(item)
                 continue
             seen_urls.add(url)
             seen_hosts.add(host)
             deduped.append(item)
             if len(deduped) >= limit:
                 break
+
+        # Pasada 2: si aún faltan para llegar al límite (ej. 10), completar con URLs distintas adicionales
+        if len(deduped) < limit:
+            for item in overflow:
+                url = item["url"].rstrip("/")
+                if url in seen_urls:
+                    continue
+                seen_urls.add(url)
+                deduped.append(item)
+                if len(deduped) >= limit:
+                    break
 
         return deduped
 
@@ -252,10 +267,17 @@ class BankScraperService:
                 "error_message": err,
             }
 
+        concurrency = max(1, int(getattr(self.settings, "scrape_concurrency", 4)))
+        semaphore = asyncio.Semaphore(concurrency)
+
+        async def _crawl_bounded(crawler: AsyncWebCrawler, target: dict[str, str]) -> dict[str, Any]:
+            async with semaphore:
+                return await _crawl_one(crawler, target)
+
         try:
             async with AsyncWebCrawler(config=browser_cfg) as crawler:
                 crawled = await asyncio.gather(
-                    *(_crawl_one(crawler, target) for target in to_crawl)
+                    *(_crawl_bounded(crawler, target) for target in to_crawl)
                 )
                 results.extend(crawled)
         except Exception as exc:

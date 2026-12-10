@@ -15,7 +15,7 @@ Consulta afinada: {refined_query}
 País o región: {country}
 Qué información necesitamos encontrar en las páginas: {extraction_instructions}
 
-Devuelve un resumen objetivo con los principales bancos y productos encontrados, priorizando fuentes oficiales bancarias y entidades reguladoras."""
+Devuelve un resumen objetivo con la mayor variedad posible de bancos y productos encontrados (idealmente hasta 10 fuentes oficiales distintas), priorizando sitios oficiales bancarios, cooperativas y entidades reguladoras."""
 
 SYNTHESIZE_SYSTEM = """Eres un asesor financiero imparcial y riguroso.
 Recibes:
