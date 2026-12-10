@@ -10,7 +10,15 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Gemini
+    # Proveedor LLM principal (cerebras | gemini)
+    # Google Search Grounding siempre usa Gemini; Cerebras acelera afinamiento, síntesis, evaluación y resumen.
+    llm_provider: str = "cerebras"
+
+    # Cerebras Cloud SDK
+    cerebras_api_key: str = ""
+    cerebras_model: str = "qwen-3.8-27b"
+
+    # Gemini (búsqueda con Google Search Grounding + proveedor alternativo/fallback)
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.1-flash-lite"
 
@@ -39,6 +47,19 @@ class Settings(BaseSettings):
 
     # CORS
     cors_origins: str = "http://localhost:3000"
+
+    @property
+    def active_llm_provider(self) -> str:
+        provider = (self.llm_provider or "gemini").strip().lower()
+        if provider == "cerebras" and self.cerebras_api_key.strip():
+            return "cerebras"
+        return "gemini"
+
+    @property
+    def active_llm_model(self) -> str:
+        if self.active_llm_provider == "cerebras":
+            return self.cerebras_model
+        return self.gemini_model
 
     @property
     def cors_origin_list(self) -> list[str]:

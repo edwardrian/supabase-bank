@@ -109,6 +109,8 @@ async def run_bank_research_graph(
         "tags": [
             "bank-scraper",
             "crawl4ai",
+            cfg.active_llm_provider,
+            cfg.active_llm_model,
             cfg.gemini_model,
             cfg.langsmith_agent_id,
             cfg.langsmith_agent_environment,
@@ -117,6 +119,9 @@ async def run_bank_research_graph(
             "user_id": user_id,
             "conversation_id": conversation_id,
             "message_id": message_id,
+            "llm_provider": cfg.active_llm_provider,
+            "llm_model": cfg.active_llm_model,
+            "search_model": cfg.gemini_model,
             "agent_id": cfg.langsmith_agent_id,
             "environment": cfg.langsmith_agent_environment,
         },

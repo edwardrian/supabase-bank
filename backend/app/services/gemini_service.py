@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
-from typing import Any
+import re
+import time
+from typing import Any, TypeVar
 
 from google import genai
 from google.genai import types
 from langsmith import traceable
+from pydantic import BaseModel
 
 from app.config import Settings, get_settings
 from app.models import BankComparisonData, EvaluationResult, RefinedQueryResult
@@ -20,6 +24,55 @@ from app.prompts.templates import (
 )
 
 logger = logging.getLogger(__name__)
+
+TModel = TypeVar("TModel", bound=BaseModel)
+
+_THINK_TAG_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
+_CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", flags=re.IGNORECASE)
+
+
+def _strip_think_tags(text: str) -> str:
+    """Elimina bloques <think>...</think> o fences Markdown si el modelo los emite."""
+    cleaned = _THINK_TAG_RE.sub("", text or "").strip()
+    cleaned = _CODE_FENCE_RE.sub("", cleaned).strip()
+    return cleaned
+
+
+def _prepare_strict_json_schema(model_cls: type[BaseModel]) -> dict[str, Any]:
+    """Prepara un JSON Schema compatible con strict=True en Cerebras (additionalProperties=False en todos los niveles)."""
+    schema = copy.deepcopy(model_cls.model_json_schema())
+
+    def _normalize(node: Any) -> Any:
+        if isinstance(node, dict):
+            node.pop("default", None)
+            node.pop("minimum", None)
+            node.pop("maximum", None)
+            node.pop("title", None)
+
+            if node.get("type") == "object" or "properties" in node:
+                props = node.get("properties")
+                if isinstance(props, dict):
+                    node["additionalProperties"] = False
+                    node["required"] = list(props.keys())
+                    for key, value in props.items():
+                        props[key] = _normalize(value)
+
+            if "$defs" in node and isinstance(node["$defs"], dict):
+                for key, value in node["$defs"].items():
+                    node["$defs"][key] = _normalize(value)
+
+            if "items" in node:
+                node["items"] = _normalize(node["items"])
+
+            if "anyOf" in node and isinstance(node["anyOf"], list):
+                node["anyOf"] = [_normalize(item) for item in node["anyOf"]]
+
+        elif isinstance(node, list):
+            return [_normalize(item) for item in node]
+
+        return node
+
+    return _normalize(schema)
 
 
 def _format_recent_messages(recent_messages: list[dict[str, Any]]) -> str:
@@ -36,11 +89,22 @@ def _format_recent_messages(recent_messages: list[dict[str, Any]]) -> str:
 
 
 class GeminiBankService:
-    """Servicio de IA sobre `gemini-3.1-flash-lite` + Google Search Grounding."""
+    """Servicio híbrido de IA: Cerebras (`qwen-3.8-27b`) o Gemini para razonamiento + Gemini para Google Search Grounding."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         self._client: genai.Client | None = None
+        self._cerebras_client: Any = None
+
+    @property
+    def use_cerebras(self) -> bool:
+        return self.settings.active_llm_provider == "cerebras"
+
+    @property
+    def active_model_label(self) -> str:
+        if self.use_cerebras:
+            return f"{self.settings.cerebras_model} (Cerebras)"
+        return f"{self.settings.gemini_model} (Gemini)"
 
     @property
     def client(self) -> genai.Client:
@@ -50,7 +114,111 @@ class GeminiBankService:
             self._client = genai.Client(api_key=self.settings.gemini_api_key)
         return self._client
 
-    @traceable(run_type="llm", name="GeminiRefineQuery")
+    @property
+    def cerebras_client(self) -> Any:
+        if self._cerebras_client is None:
+            if not self.settings.cerebras_api_key:
+                raise RuntimeError("Falta CEREBRAS_API_KEY en backend/.env")
+            from cerebras.cloud.sdk import Cerebras
+
+            self._cerebras_client = Cerebras(
+                api_key=self.settings.cerebras_api_key,
+            )
+        return self._cerebras_client
+
+    def _call_cerebras_structured(
+        self,
+        *,
+        step_name: str,
+        schema_cls: type[TModel],
+        system_instruction: str,
+        user_prompt: str,
+        temperature: float,
+    ) -> TModel:
+        strict_schema = _prepare_strict_json_schema(schema_cls)
+        messages = [
+            {"role": "system", "content": system_instruction},
+            {"role": "user", "content": user_prompt},
+        ]
+        started = time.perf_counter()
+        try:
+            completion = self.cerebras_client.chat.completions.create(
+                model=self.settings.cerebras_model,
+                messages=messages,
+                temperature=temperature,
+                response_format={
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": schema_cls.__name__,
+                        "strict": True,
+                        "schema": strict_schema,
+                    },
+                },
+            )
+        except Exception as strict_exc:
+            logger.warning(
+                "Cerebras strict json_schema falló en %s (%s); reintentando con json_object",
+                step_name,
+                strict_exc,
+            )
+            fallback_system = (
+                f"{system_instruction}\n\n"
+                "Responde EXCLUSIVAMENTE con un objeto JSON válido que cumpla este esquema:\n"
+                f"{json.dumps(strict_schema, ensure_ascii=False)}"
+            )
+            completion = self.cerebras_client.chat.completions.create(
+                model=self.settings.cerebras_model,
+                messages=[
+                    {"role": "system", "content": fallback_system},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=temperature,
+                response_format={"type": "json_object"},
+            )
+
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+        usage = getattr(completion, "usage", None)
+        logger.info(
+            "LLM[%s] provider=cerebras model=%s latency_ms=%.1f prompt_tokens=%s completion_tokens=%s",
+            step_name,
+            self.settings.cerebras_model,
+            elapsed_ms,
+            getattr(usage, "prompt_tokens", None),
+            getattr(usage, "completion_tokens", None),
+        )
+        raw_content = _strip_think_tags(completion.choices[0].message.content or "{}")
+        return schema_cls.model_validate_json(raw_content)
+
+    def _call_cerebras_text(
+        self,
+        *,
+        step_name: str,
+        system_instruction: str,
+        user_prompt: str,
+        temperature: float,
+    ) -> str:
+        started = time.perf_counter()
+        completion = self.cerebras_client.chat.completions.create(
+            model=self.settings.cerebras_model,
+            messages=[
+                {"role": "system", "content": system_instruction},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=temperature,
+        )
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+        usage = getattr(completion, "usage", None)
+        logger.info(
+            "LLM[%s] provider=cerebras model=%s latency_ms=%.1f prompt_tokens=%s completion_tokens=%s",
+            step_name,
+            self.settings.cerebras_model,
+            elapsed_ms,
+            getattr(usage, "prompt_tokens", None),
+            getattr(usage, "completion_tokens", None),
+        )
+        return _strip_think_tags(completion.choices[0].message.content or "")
+
+    @traceable(run_type="llm", name="RefineQuery")
     async def refine_query(
         self,
         *,
@@ -68,17 +236,35 @@ class GeminiBankService:
             prompt_parts.append(
                 f"\nRetroalimentación de intento previo (corrige esto en la nueva búsqueda):\n{evaluator_feedback}"
             )
+        user_prompt = "\n".join(prompt_parts)
+
+        if self.use_cerebras:
+            return await asyncio.to_thread(
+                self._call_cerebras_structured,
+                step_name="refine_query",
+                schema_cls=RefinedQueryResult,
+                system_instruction=REFINE_QUERY_SYSTEM,
+                user_prompt=user_prompt,
+                temperature=0.2,
+            )
 
         def _call() -> RefinedQueryResult:
+            started = time.perf_counter()
             response = self.client.models.generate_content(
                 model=self.settings.gemini_model,
-                contents="\n".join(prompt_parts),
+                contents=user_prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=REFINE_QUERY_SYSTEM,
                     response_mime_type="application/json",
                     response_schema=RefinedQueryResult,
                     temperature=0.2,
                 ),
+            )
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+            logger.info(
+                "LLM[refine_query] provider=gemini model=%s latency_ms=%.1f",
+                self.settings.gemini_model,
+                elapsed_ms,
             )
             if response.parsed is not None:
                 return response.parsed
@@ -94,7 +280,7 @@ class GeminiBankService:
         country: str,
         extraction_instructions: str,
     ) -> dict[str, Any]:
-        """Usa Gemini 3.1 Flash-Lite con Google Search Grounding para descubrir URLs bancarias."""
+        """Usa Gemini con Google Search Grounding para descubrir URLs bancarias reales."""
         prompt = GROUNDED_SEARCH_PROMPT.format(
             refined_query=refined_query,
             country=country,
@@ -102,6 +288,7 @@ class GeminiBankService:
         )
 
         def _call() -> dict[str, Any]:
+            started = time.perf_counter()
             response = self.client.models.generate_content(
                 model=self.settings.gemini_model,
                 contents=prompt,
@@ -109,6 +296,12 @@ class GeminiBankService:
                     tools=[types.Tool(google_search=types.GoogleSearch())],
                     temperature=0.2,
                 ),
+            )
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+            logger.info(
+                "LLM[search_with_grounding] provider=gemini model=%s latency_ms=%.1f",
+                self.settings.gemini_model,
+                elapsed_ms,
             )
             chunks: list[dict[str, str]] = []
             web_queries: list[str] = []
@@ -138,7 +331,7 @@ class GeminiBankService:
 
         return await asyncio.to_thread(_call)
 
-    @traceable(run_type="llm", name="GeminiSynthesizeBankAnswer")
+    @traceable(run_type="llm", name="SynthesizeBankAnswer")
     async def synthesize_answer(
         self,
         *,
@@ -176,7 +369,18 @@ class GeminiBankService:
             f"Páginas scrapeadas con Crawl4AI:\n{pages_block}"
         )
 
+        if self.use_cerebras:
+            return await asyncio.to_thread(
+                self._call_cerebras_structured,
+                step_name="synthesize_answer",
+                schema_cls=BankComparisonData,
+                system_instruction=SYNTHESIZE_SYSTEM,
+                user_prompt=prompt,
+                temperature=0.2,
+            )
+
         def _call() -> BankComparisonData:
+            started = time.perf_counter()
             response = self.client.models.generate_content(
                 model=self.settings.gemini_model,
                 contents=prompt,
@@ -187,13 +391,19 @@ class GeminiBankService:
                     temperature=0.2,
                 ),
             )
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+            logger.info(
+                "LLM[synthesize_answer] provider=gemini model=%s latency_ms=%.1f",
+                self.settings.gemini_model,
+                elapsed_ms,
+            )
             if response.parsed is not None:
                 return response.parsed
             return BankComparisonData.model_validate_json(response.text or "{}")
 
         return await asyncio.to_thread(_call)
 
-    @traceable(run_type="llm", name="GeminiEvaluateResponse")
+    @traceable(run_type="llm", name="EvaluateResponse")
     async def evaluate_response(
         self,
         *,
@@ -211,7 +421,18 @@ class GeminiBankService:
             f"Respuesta generada:\n{final_answer}"
         )
 
+        if self.use_cerebras:
+            return await asyncio.to_thread(
+                self._call_cerebras_structured,
+                step_name="evaluate_response",
+                schema_cls=EvaluationResult,
+                system_instruction=EVALUATE_RESPONSE_SYSTEM,
+                user_prompt=prompt,
+                temperature=0.1,
+            )
+
         def _call() -> EvaluationResult:
+            started = time.perf_counter()
             response = self.client.models.generate_content(
                 model=self.settings.gemini_model,
                 contents=prompt,
@@ -222,13 +443,19 @@ class GeminiBankService:
                     temperature=0.1,
                 ),
             )
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+            logger.info(
+                "LLM[evaluate_response] provider=gemini model=%s latency_ms=%.1f",
+                self.settings.gemini_model,
+                elapsed_ms,
+            )
             if response.parsed is not None:
                 return response.parsed
             return EvaluationResult.model_validate_json(response.text or "{}")
 
         return await asyncio.to_thread(_call)
 
-    @traceable(run_type="llm", name="GeminiUpdateSummary")
+    @traceable(run_type="llm", name="UpdateSummary")
     async def update_summary(
         self,
         *,
@@ -242,7 +469,18 @@ class GeminiBankService:
             f"Respuesta entregada:\n{assistant_answer[:2500]}"
         )
 
+        if self.use_cerebras:
+            result = await asyncio.to_thread(
+                self._call_cerebras_text,
+                step_name="update_summary",
+                system_instruction=SUMMARY_UPDATE_SYSTEM,
+                user_prompt=prompt,
+                temperature=0.2,
+            )
+            return result or previous_summary or ""
+
         def _call() -> str:
+            started = time.perf_counter()
             response = self.client.models.generate_content(
                 model=self.settings.gemini_model,
                 contents=prompt,
@@ -250,6 +488,12 @@ class GeminiBankService:
                     system_instruction=SUMMARY_UPDATE_SYSTEM,
                     temperature=0.2,
                 ),
+            )
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+            logger.info(
+                "LLM[update_summary] provider=gemini model=%s latency_ms=%.1f",
+                self.settings.gemini_model,
+                elapsed_ms,
             )
             return (response.text or previous_summary or "").strip()
 

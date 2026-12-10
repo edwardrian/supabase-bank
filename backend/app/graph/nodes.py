@@ -52,12 +52,17 @@ class BankGraphNodes:
             "retries": state.get("retries", 0),
         }
 
+    def _model_label(self) -> str:
+        label = getattr(self.gemini, "active_model_label", None)
+        return label if isinstance(label, str) and label else "Gemini 3.1 Flash-Lite"
+
     async def refine_query(self, state: BankAgentState) -> dict[str, Any]:
         attempt = state.get("retries", 0) + 1
+        model_label = self._model_label()
         detail = (
-            "Afinando tu consulta e instrucciones de extracción con Gemini 3.1 Flash-Lite..."
+            f"Afinando tu consulta e instrucciones de extracción con {model_label}..."
             if attempt == 1
-            else "Re-afinando la búsqueda tras la evaluación de calidad del grafo..."
+            else f"Re-afinando la búsqueda con {model_label} tras la evaluación de calidad del grafo..."
         )
         self.supabase.update_assistant_message(
             state["message_id"],
@@ -131,10 +136,11 @@ class BankGraphNodes:
         return {"scraped_pages": scraped}
 
     async def synthesize_answer(self, state: BankAgentState) -> dict[str, Any]:
+        model_label = self._model_label()
         self.supabase.update_assistant_message(
             state["message_id"],
             status="analyzing",
-            status_detail="Extrayendo tasas, requisitos y comparando bancos con Gemini 3.1 Flash-Lite...",
+            status_detail=f"Extrayendo tasas, requisitos y comparando bancos con {model_label}...",
         )
 
         comparison = await self.gemini.synthesize_answer(

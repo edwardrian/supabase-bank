@@ -3,6 +3,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 import pytest
 
+from app.config import Settings
 from app.graph.nodes import BankGraphNodes
 from app.graph.workflow import build_bank_graph
 from app.models import (
@@ -10,6 +11,11 @@ from app.models import (
     BankOption,
     EvaluationResult,
     RefinedQueryResult,
+)
+from app.services.gemini_service import (
+    GeminiBankService,
+    _prepare_strict_json_schema,
+    _strip_think_tags,
 )
 from app.services.redis_memory import RedisConversationMemory
 from app.services.scraper_service import _is_scrapable_url
@@ -200,3 +206,65 @@ def test_is_scrapable_url_filters_binaries():
     assert _is_scrapable_url("https://www.viabcp.com/creditos/credito-vehicular") is True
     assert _is_scrapable_url("https://www.banco.com/tarifario.pdf") is False
     assert _is_scrapable_url("mailto:info@banco.com") is False
+
+
+def test_prepare_strict_json_schema_sets_additional_properties_recursively():
+    schema = _prepare_strict_json_schema(BankComparisonData)
+    assert schema["additionalProperties"] is False
+    assert set(schema["required"]) == {"summary_answer", "options", "recommendations"}
+    bank_option_def = schema["$defs"]["BankOption"]
+    assert bank_option_def["additionalProperties"] is False
+    assert "source_url" in bank_option_def["required"]
+
+
+def test_strip_think_tags_cleans_reasoning_and_fences():
+    raw = "<think>razonamiento interno</think>\n```json\n{\"ok\": true}\n```"
+    assert _strip_think_tags(raw) == '{"ok": true}'
+
+
+@pytest.mark.asyncio
+async def test_cerebras_routing_and_fallback_behavior():
+    cfg_cerebras = Settings(
+        llm_provider="cerebras",
+        cerebras_api_key="csk-test-key",
+        cerebras_model="qwen-3.8-27b",
+        gemini_api_key="gm-test-key",
+    )
+    svc = GeminiBankService(cfg_cerebras)
+    assert svc.use_cerebras is True
+    assert svc.active_model_label == "qwen-3.8-27b (Cerebras)"
+
+    mock_cerebras = MagicMock()
+    mock_choice = MagicMock()
+    mock_choice.message.content = (
+        '{"refined_query":"credito hipotecario Peru TEA 2026",'
+        '"extraction_instructions":"Extraer TEA y TCEA",'
+        '"country":"Perú",'
+        '"product_type":"crédito hipotecario",'
+        '"conversation_title":"Crédito hipotecario Perú"}'
+    )
+    mock_completion = MagicMock(choices=[mock_choice], usage=MagicMock(prompt_tokens=50, completion_tokens=30))
+    mock_cerebras.chat.completions.create.return_value = mock_completion
+    svc._cerebras_client = mock_cerebras
+
+    refined = await svc.refine_query(
+        question="Quiero un crédito hipotecario en Perú",
+        summary="",
+        recent_messages=[],
+    )
+    assert refined.country == "Perú"
+    assert mock_cerebras.chat.completions.create.called
+    call_kwargs = mock_cerebras.chat.completions.create.call_args.kwargs
+    assert call_kwargs["model"] == "qwen-3.8-27b"
+    assert call_kwargs["response_format"]["type"] == "json_schema"
+    assert call_kwargs["response_format"]["json_schema"]["strict"] is True
+
+    # Sin CEREBRAS_API_KEY hace fallback automático a Gemini
+    cfg_fallback = Settings(
+        llm_provider="cerebras",
+        cerebras_api_key="",
+        gemini_api_key="gm-test-key",
+    )
+    svc_fallback = GeminiBankService(cfg_fallback)
+    assert svc_fallback.use_cerebras is False
+    assert svc_fallback.active_model_label == "gemini-3.1-flash-lite (Gemini)"

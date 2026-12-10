@@ -42,8 +42,15 @@ async def lifespan(app: FastAPI):
     app.state.background_tasks = set()
 
     redis_ok = await app.state.redis_memory.ping()
+    if settings.llm_provider.strip().lower() == "cerebras" and not settings.cerebras_api_key.strip():
+        logger.warning(
+            "LLM_PROVIDER=cerebras pero falta CEREBRAS_API_KEY; usando fallback Gemini (%s)",
+            settings.gemini_model,
+        )
     logger.info(
-        "Backend iniciado | model=%s | redis=%s | langsmith=%s",
+        "Backend iniciado | provider=%s | llm_model=%s | search_model=%s | redis=%s | langsmith=%s",
+        settings.active_llm_provider,
+        settings.active_llm_model,
         settings.gemini_model,
         "conectado" if redis_ok else "fallback_supabase",
         "activo" if app.state.langsmith_service.enabled else "inactivo",
@@ -77,6 +84,10 @@ async def health(request: Request):
     cfg = request.app.state.settings
     return {
         "status": "ok",
+        "llm_provider": cfg.active_llm_provider,
+        "llm_model": cfg.active_llm_model,
+        "cerebras_configured": bool(cfg.cerebras_api_key.strip()),
+        "cerebras_model": cfg.cerebras_model,
         "gemini_model": cfg.gemini_model,
         "redis_connected": redis_ok,
         "langsmith_enabled": request.app.state.langsmith_service.enabled,
