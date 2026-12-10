@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+from typing import Literal
+from pydantic import BaseModel, Field
+
+
+# --- Schemas estructurados para respuestas de Gemini 3.1 Flash-Lite ---
+
+
+class RefinedQueryResult(BaseModel):
+    refined_query: str = Field(
+        description="Consulta optimizada para buscar en Google páginas oficiales de bancos."
+    )
+    extraction_instructions: str = Field(
+        description="Instrucciones exactas de qué datos financieros extraer de cada página bancaria."
+    )
+    country: str = Field(
+        default="Latinoamérica",
+        description="País o región detectado del contexto o la consulta del usuario.",
+    )
+    product_type: str = Field(
+        default="crédito bancario",
+        description="Tipo de producto financiero (ej. crédito vehicular, hipotecario, tarjeta, préstamo personal).",
+    )
+    conversation_title: str = Field(
+        default="Consulta bancaria",
+        description="Título corto (máx. 6 palabras) para mostrar en la barra lateral.",
+    )
+
+
+class BankOption(BaseModel):
+    bank_name: str = Field(description="Nombre del banco o entidad financiera.")
+    product_name: str = Field(description="Nombre comercial del producto.")
+    interest_rate: str = Field(
+        description="Tasa encontrada (TEA, TCEA, CAT, EA, etc.) o 'No especificada'."
+    )
+    term_and_amount: str = Field(
+        description="Plazos, montos o cuota inicial mencionados."
+    )
+    key_requirements: str = Field(
+        description="Requisitos, comisiones o condiciones destacadas."
+    )
+    source_url: str = Field(
+        default="",
+        description="URL oficial de donde se obtuvo la información.",
+    )
+
+
+class BankComparisonData(BaseModel):
+    summary_answer: str = Field(
+        description="Respuesta clara en Markdown para el usuario, recomendando opciones y citando fuentes."
+    )
+    options: list[BankOption] = Field(
+        default_factory=list,
+        description="Lista comparativa estructurada de bancos encontrados.",
+    )
+    recommendations: list[str] = Field(
+        default_factory=list,
+        description="Recomendaciones prácticas y próximos pasos para el cliente.",
+    )
+
+
+class EvaluationResult(BaseModel):
+    passed: bool = Field(
+        description="True si la respuesta responde con datos útiles y sin inventar información."
+    )
+    score: float = Field(
+        ge=0.0,
+        le=1.0,
+        description="Puntaje de calidad de 0.0 a 1.0.",
+    )
+    feedback: str = Field(
+        description="Retroalimentación concreta sobre qué mejorar si no pasó, o por qué está bien."
+    )
+    missing_aspects: list[str] = Field(
+        default_factory=list,
+        description="Datos clave que faltaron responder, si existen.",
+    )
+
+
+# --- Schemas de API HTTP (FastAPI) ---
+
+
+class AuthenticatedUser(BaseModel):
+    id: str
+    email: str
+
+
+class CreateConversationRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+
+
+class ChatRequest(BaseModel):
+    conversation_id: str | None = None
+    question: str = Field(min_length=2, max_length=4000)
+
+
+class ChatAcceptedResponse(BaseModel):
+    conversation_id: str
+    user_message_id: str
+    assistant_message_id: str
+    langsmith_run_id: str
+    status: str = "pending"
+
+
+class FeedbackRequest(BaseModel):
+    message_id: str
+    score: Literal[-1, 1]
+    comment: str | None = Field(default=None, max_length=1000)
+
+
+class FeedbackResponse(BaseModel):
+    ok: bool
+    message_id: str
+    langsmith_synced: bool

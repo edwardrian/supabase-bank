@@ -1,0 +1,63 @@
+from functools import lru_cache
+import os
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Gemini
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.1-flash-lite"
+
+    # Supabase (Secret / Private Key - SOLO Backend)
+    supabase_url: str = ""
+    supabase_secret_key: str = ""
+
+    # Redis (Long-term memory + summary)
+    redis_url: str = "redis://localhost:6379/0"
+    redis_ttl_seconds: int = 60 * 60 * 24 * 7  # 7 días
+    redis_recent_window: int = 8
+
+    # LangSmith Tracing & Feedback
+    langsmith_tracing: bool = True
+    langsmith_endpoint: str = "https://api.smith.langchain.com"
+    langsmith_api_key: str = ""
+    langsmith_agent_id: str = "supabase-banks"
+    langsmith_agent_environment: str = "local"
+
+    # Scraping & Graph settings
+    scrape_cache_hours: int = 6
+    max_urls_to_scrape: int = 3
+    scrape_timeout_seconds: int = 25
+    max_markdown_chars_per_page: int = 14000
+    max_graph_retries: int = 1
+
+    # CORS
+    cors_origins: str = "http://localhost:3000"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    def configure_langsmith_env(self) -> None:
+        """Expone las variables estándar que lee el SDK de LangSmith/LangGraph."""
+        if self.langsmith_tracing and self.langsmith_api_key:
+            os.environ["LANGSMITH_TRACING"] = "true"
+            os.environ["LANGSMITH_ENDPOINT"] = self.langsmith_endpoint
+            os.environ["LANGSMITH_API_KEY"] = self.langsmith_api_key
+            os.environ["LANGSMITH_AGENT_ID"] = self.langsmith_agent_id
+            os.environ["LANGSMITH_AGENT_ENVIRONMENT"] = self.langsmith_agent_environment
+        else:
+            os.environ["LANGSMITH_TRACING"] = "false"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    settings = Settings()
+    settings.configure_langsmith_env()
+    return settings

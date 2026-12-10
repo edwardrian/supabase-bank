@@ -1,0 +1,19 @@
+Metadata-Version: 2.4
+Name: bank-scraper-backend
+Version: 0.1.0
+Summary: Asistente bancario con Crawl4AI, Gemini 3.1 Flash-Lite, LangGraph, LangSmith, Redis y Supabase Realtime
+Requires-Python: >=3.11
+Requires-Dist: fastapi<1.0.0,>=0.115.0
+Requires-Dist: uvicorn[standard]<1.0.0,>=0.32.0
+Requires-Dist: pydantic<3.0.0,>=2.9.0
+Requires-Dist: pydantic-settings<3.0.0,>=2.6.0
+Requires-Dist: google-genai<2.0.0,>=1.10.0
+Requires-Dist: langgraph<2.0.0,>=0.4.0
+Requires-Dist: langsmith<1.0.0,>=0.3.0
+Requires-Dist: crawl4ai<1.0.0,>=0.6.0
+Requires-Dist: supabase<3.0.0,>=2.10.0
+Requires-Dist: redis<6.0.0,>=5.2.0
+Requires-Dist: httpx<1.0.0,>=0.27.0
+Provides-Extra: dev
+Requires-Dist: pytest<9.0.0,>=8.3.0; extra == "dev"
+Requires-Dist: pytest-asyncio<1.0.0,>=0.24.0; extra == "dev"
