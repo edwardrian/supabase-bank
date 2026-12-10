@@ -303,7 +303,8 @@ class GeminiBankService:
             if pdf_only:
                 prompt += (
                     "\nPara esta búsqueda complementaria, ejecuta en Google la consulta "
-                    f"`{query_text} tarifario tasas filetype:pdf`. "
+                    f"`{query_text} filetype:pdf`. "
+                    "Añade términos del tipo de documento pertinente si ayudan a encontrarlo. "
                     "Cita únicamente documentos PDF oficiales aplicables al producto y país."
                 )
             started = time.perf_counter()

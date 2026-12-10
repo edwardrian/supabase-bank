@@ -16,7 +16,7 @@ Consulta afinada: {refined_query}
 País o región: {country}
 Qué información necesitamos encontrar en las páginas: {extraction_instructions}
 
-Si la consulta pide tasas, busca también tarifarios y boletines oficiales en PDF. Incluye los documentos pertinentes para el producto y país, priorizando la vigencia solicitada.
+En cada consulta bancaria, busca también documentos oficiales en PDF. Elige el tipo de documento según la pregunta: tarifarios, contratos, fichas de producto, guías de requisitos o boletines. Prioriza documentos del producto y país consultados y con la vigencia solicitada.
 
 Devuelve un resumen objetivo con la mayor variedad posible de bancos y productos encontrados (idealmente hasta 10 fuentes oficiales distintas), priorizando sitios oficiales bancarios, cooperativas y entidades reguladoras."""
 

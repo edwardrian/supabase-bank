@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any
 
 from app.graph.state import BankAgentState
@@ -109,14 +108,11 @@ class BankGraphNodes:
             max_urls=state.get("max_urls"),
         )
 
-        search_terms = f"{state['refined_query']} {state.get('product_type', '')}"
-        if re.search(r"\b(tasas?|inter[eé]s|tea|tcea|cat|cr[eé]ditos?|pr[eé]stamos?|tarifarios?|pdf)\b", search_terms, re.I) and not any(
-            is_pdf_url(source["url"]) for source in candidate_urls
-        ):
+        if not any(is_pdf_url(source["url"]) for source in candidate_urls):
             self.supabase.update_assistant_message(
                 state["message_id"],
                 status="searching",
-                status_detail="Buscando tarifarios y boletines oficiales en PDF...",
+                status_detail="Buscando documentos bancarios oficiales en PDF...",
             )
             try:
                 pdf_search = await self.gemini.search_with_grounding(
@@ -137,7 +133,7 @@ class BankGraphNodes:
                     limit = state.get("max_urls") or (len(candidate_urls) + 1)
                     candidate_urls = (pdf_sources + candidate_urls)[:limit]
             except Exception:
-                logger.warning("Falló la búsqueda de tarifarios PDF", exc_info=True)
+                logger.warning("Falló la búsqueda de documentos bancarios en PDF", exc_info=True)
 
         return {
             "grounding_summary": search_res.get("grounding_summary", ""),

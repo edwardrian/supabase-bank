@@ -106,7 +106,11 @@ def _make_mocks(eval_results: list[EvaluationResult]):
 
 
 @pytest.mark.asyncio
-async def test_graph_happy_path_updates_memory_and_supabase():
+@pytest.mark.parametrize("refined_query, product_type", [
+    ("credito vehicular tasas TEA bancos Peru 2026", "crédito vehicular"),
+    ("requisitos abrir cuenta de ahorros Perú", "cuenta de ahorros"),
+])
+async def test_graph_happy_path_updates_memory_and_supabase(refined_query, product_type):
     supabase_repo, redis_memory, gemini_service, scraper_service, langsmith_service = _make_mocks(
         [
             EvaluationResult(
@@ -116,6 +120,11 @@ async def test_graph_happy_path_updates_memory_and_supabase():
                 missing_aspects=[],
             )
         ]
+    )
+
+    refined = gemini_service.refine_query.return_value
+    gemini_service.refine_query.return_value = refined.model_copy(
+        update={"refined_query": refined_query, "product_type": product_type}
     )
 
     nodes = BankGraphNodes(
