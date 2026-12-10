@@ -38,14 +38,6 @@ export function BankComparisonCard({
 }: Props) {
   const options = data?.options || [];
   const recommendations = data?.recommendations || [];
-  const readPdfUrls = new Set(
-    scrapedPages
-      .filter((page) => isPdfUrl(page.url) && ["success", "cached"].includes(page.scrape_status))
-      .map((page) => page.url),
-  );
-  const compact = options.some(
-    (option) => readPdfUrls.has(option.source_url) && /\d/.test(option.interest_rate),
-  );
   const showWebSource = options.some(
     (option) => option.source_url && !isPdfUrl(option.source_url),
   );
@@ -64,12 +56,8 @@ export function BankComparisonCard({
                   <th className="px-4 py-2.5 font-medium">Banco / Producto</th>
                   <th className="px-4 py-2.5 font-medium">Tasa</th>
                   <th scope="col" className="px-4 py-2.5 font-medium">PDF oficial</th>
-                  {!compact && (
-                    <>
-                      <th scope="col" className="px-4 py-2.5 font-medium">Plazo / Monto</th>
-                      <th scope="col" className="px-4 py-2.5 font-medium">Requisitos</th>
-                    </>
-                  )}
+                  <th scope="col" className="px-4 py-2.5 font-medium">Plazo / Monto</th>
+                  <th scope="col" className="px-4 py-2.5 font-medium">Requisitos</th>
                   {showWebSource && (
                     <th scope="col" className="px-4 py-2.5 font-medium">Fuente web</th>
                   )}
@@ -96,16 +84,12 @@ export function BankComparisonCard({
                         <span className="text-slate-500">—</span>
                       )}
                     </td>
-                    {!compact && (
-                      <>
-                        <td className="px-4 py-3 text-slate-300">
-                          {opt.term_and_amount}
-                        </td>
-                        <td className="max-w-xs px-4 py-3 text-slate-300">
-                          {opt.key_requirements}
-                        </td>
-                      </>
-                    )}
+                    <td className="px-4 py-3 text-slate-300">
+                      {opt.term_and_amount}
+                    </td>
+                    <td className="max-w-xs px-4 py-3 text-slate-300">
+                      {opt.key_requirements}
+                    </td>
                     {showWebSource && (
                       <td className="px-4 py-3">
                         {opt.source_url && !isPdfUrl(opt.source_url) && (

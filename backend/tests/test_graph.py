@@ -74,7 +74,7 @@ def _make_mocks(eval_results: list[EvaluationResult]):
                     interest_rate="TEA desde 10.5%",
                     term_and_amount="Hasta 60 meses, 20% inicial",
                     key_requirements="Ingresos mínimos S/ 2,500",
-                    source_url="https://banco-ejemplo.pe/vehicular",
+                    source_url="https://banco-ejemplo.pe/tarifario.pdf",
                 )
             ],
             recommendations=["Comparar TCEA incluyendo seguro vehicular"],
@@ -93,7 +93,7 @@ def _make_mocks(eval_results: list[EvaluationResult]):
     scraper_service.scrape_urls = AsyncMock(
         return_value=[
             {
-                "url": "https://banco-ejemplo.pe/vehicular",
+                "url": "https://banco-ejemplo.pe/tarifario.pdf",
                 "bank_name": "Banco Ejemplo",
                 "raw_markdown": "# Crédito Vehicular\nTEA desde 10.5%, plazo hasta 60 meses.",
                 "scrape_status": "success",
@@ -168,6 +168,36 @@ async def test_graph_happy_path_updates_memory_and_supabase(refined_query, produ
     assert redis_memory.save_turn.await_count == 1
     assert supabase_repo.update_conversation_memory.called
     assert langsmith_service.record_feedback.called
+
+
+@pytest.mark.asyncio
+async def test_comparison_omits_banks_without_a_read_pdf():
+    supabase, memory, gemini, scraper, langsmith = _make_mocks([])
+    comparison = gemini.synthesize_answer.return_value
+    verified = comparison.options[0]
+    comparison.options.extend([
+        verified.model_copy(update={"source_url": "https://otro-banco.pe/prestamo"}),
+        verified.model_copy(update={"source_url": "https://otro-banco.pe/tarifario.pdf"}),
+    ])
+    nodes = BankGraphNodes(
+        supabase_repo=supabase,
+        redis_memory=memory,
+        gemini_service=gemini,
+        scraper_service=scraper,
+        langsmith_service=langsmith,
+    )
+
+    result = await nodes.synthesize_answer({
+        "message_id": "msg-1",
+        "user_question": "Compara créditos",
+        "extraction_instructions": "Extraer la tasa",
+        "scraped_pages": [
+            *scraper.scrape_urls.return_value,
+            {"url": "https://otro-banco.pe/tarifario.pdf", "scrape_status": "failed"},
+        ],
+    })
+
+    assert result["extracted_data"]["options"] == [verified.model_dump()]
 
 
 @pytest.mark.asyncio

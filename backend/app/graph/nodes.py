@@ -193,19 +193,41 @@ class BankGraphNodes:
             status_detail=f"Extrayendo tasas, requisitos y comparando bancos con {model_label}...",
         )
 
+        scraped_pages = state.get("scraped_pages", [])
+        read_pdf_urls = {
+            page["url"] for page in scraped_pages
+            if is_pdf_url(page["url"])
+            and page.get("scrape_status") in ("success", "cached")
+            and page.get("raw_markdown")
+        }
+
         comparison = await self.gemini.synthesize_answer(
             question=state["user_question"],
             summary=state.get("summary", ""),
             recent_messages=state.get("recent_messages", []),
             extraction_instructions=state["extraction_instructions"],
-            scraped_pages=state.get("scraped_pages", []),
+            scraped_pages=scraped_pages,
             grounding_summary=state.get("grounding_summary", ""),
         )
 
-        extracted_dict = comparison.model_dump()
+        verified_options = [
+            option for option in comparison.options if option.source_url in read_pdf_urls
+        ]
+        if len(verified_options) != len(comparison.options):
+            summary = (
+                "La tabla incluye los bancos con información extraída de un PDF oficial."
+                if verified_options
+                else "No encontré un PDF oficial legible que respaldara las opciones para esta consulta."
+            )
+            comparison = comparison.model_copy(update={
+                "options": verified_options,
+                "summary_answer": summary,
+                "recommendations": [],
+            })
+
         return {
             "final_answer": comparison.summary_answer,
-            "extracted_data": extracted_dict,
+            "extracted_data": comparison.model_dump(),
         }
 
     async def evaluate_response(self, state: BankAgentState) -> dict[str, Any]:
