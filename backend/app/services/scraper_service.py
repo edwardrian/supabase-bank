@@ -3,18 +3,21 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from io import BytesIO
+from textwrap import indent
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 from langsmith import traceable
+from pypdf import PdfReader
 
 from app.config import Settings, get_settings
 from app.services.supabase_client import SupabaseRepository
 
 logger = logging.getLogger(__name__)
 
-SKIP_EXTENSIONS = (".pdf", ".zip", ".exe", ".png", ".jpg", ".jpeg", ".mp4", ".docx", ".xlsx")
+SKIP_EXTENSIONS = (".zip", ".exe", ".png", ".jpg", ".jpeg", ".mp4", ".docx", ".xlsx")
 
 
 def _domain_label(url: str, fallback_title: str = "") -> str:
@@ -34,8 +37,39 @@ def _is_scrapable_url(url: str) -> bool:
     return True
 
 
+def _is_pdf_url(url: str) -> bool:
+    return urlparse(url).path.lower().endswith(".pdf")
+
+
+async def _extract_pdf(url: str, timeout: int) -> str:
+    max_bytes = 10 * 1024 * 1024
+    async with asyncio.timeout(timeout):
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream("GET", url) as response:
+                response.raise_for_status()
+                document = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(document) + len(chunk) > max_bytes:
+                        raise ValueError("El PDF supera el límite de 10 MiB")
+                    document.extend(chunk)
+        if not document.startswith(b"%PDF-"):
+            raise ValueError("La fuente no devolvió un PDF")
+
+    return await asyncio.to_thread(_pdf_as_markdown, document)
+
+
+def _pdf_as_markdown(document: bytearray) -> str:
+    reader = PdfReader(BytesIO(document))
+    sections = []
+    for number, page in enumerate(reader.pages[:30], start=1):
+        text = page.extract_text(extraction_mode="layout").strip("\n")
+        if text.strip():
+            sections.append(f"### Página {number}\n\n{indent(text, '    ')}")
+    return "\n\n".join(sections)
+
+
 class BankScraperService:
-    """Resuelve URLs de Google Search Grounding y las scrapea con Crawl4AI."""
+    """Resuelve fuentes de Google Search Grounding y extrae contenido web y PDF."""
 
     def __init__(
         self,
@@ -139,7 +173,7 @@ class BankScraperService:
         message_id: str,
         user_id: str,
     ) -> list[dict[str, Any]]:
-        """Scrapea URLs bancarias con Crawl4AI (reutilizando caché reciente en Supabase)."""
+        """Extrae texto de fuentes bancarias y reutiliza la caché de Supabase."""
         if not targets:
             return []
 
@@ -184,49 +218,33 @@ class BankScraperService:
         if not to_crawl:
             return results
 
-        # 2. Importar Crawl4AI de forma diferida (evita crear ~/.crawl4ai al importar el módulo)
-        os.environ.setdefault("CRAWL4_AI_BASE_DIRECTORY", "/tmp/crawl4ai")
-        from crawl4ai import AsyncWebCrawler, BrowserConfig, CacheMode, CrawlerRunConfig
-        from crawl4ai.content_filter_strategy import PruningContentFilter
-        from crawl4ai.markdown_generation_strategy import DefaultMarkdownGenerator
-
-        browser_cfg = BrowserConfig(
-            headless=True,
-            verbose=False,
-        )
-        md_generator = DefaultMarkdownGenerator(
-            content_filter=PruningContentFilter(
-                threshold=0.45,
-                threshold_type="dynamic",
-                min_word_threshold=15,
-            )
-        )
-        run_cfg = CrawlerRunConfig(
-            cache_mode=CacheMode.BYPASS,
-            markdown_generator=md_generator,
-            page_timeout=self.settings.scrape_timeout_seconds * 1000,
-            word_count_threshold=15,
-            remove_overlay_elements=True,
-        )
-
-        async def _crawl_one(crawler: AsyncWebCrawler, target: dict[str, str]) -> dict[str, Any]:
+        async def _crawl_one(crawler: AsyncWebCrawler | None, target: dict[str, str]) -> dict[str, Any]:
             url = target["url"]
             bank_name = target["bank_name"]
             try:
-                crawl_result = await asyncio.wait_for(
-                    crawler.arun(url=url, config=run_cfg),
-                    timeout=self.settings.scrape_timeout_seconds + 5,
-                )
-                markdown_text = ""
-                if getattr(crawl_result, "success", False):
-                    md_obj = getattr(crawl_result, "markdown", None)
-                    if md_obj is not None:
-                        markdown_text = (
-                            getattr(md_obj, "fit_markdown", None)
-                            or getattr(md_obj, "raw_markdown", None)
-                            or (md_obj if isinstance(md_obj, str) else "")
-                        )
-                    markdown_text = (markdown_text or "").strip()
+                error = "El PDF no contiene texto extraíble"
+                if crawler is None:
+                    markdown_text = await _extract_pdf(url, self.settings.scrape_timeout_seconds)
+                else:
+                    crawl_result = await asyncio.wait_for(
+                        crawler.arun(url=url, config=run_cfg),
+                        timeout=self.settings.scrape_timeout_seconds + 5,
+                    )
+                    markdown_text = ""
+                    if getattr(crawl_result, "success", False):
+                        md_obj = getattr(crawl_result, "markdown", None)
+                        if md_obj is not None:
+                            markdown_text = (
+                                getattr(md_obj, "fit_markdown", None)
+                                or getattr(md_obj, "raw_markdown", None)
+                                or (md_obj if isinstance(md_obj, str) else "")
+                            )
+                        markdown_text = (markdown_text or "").strip()
+
+                    error = (
+                        getattr(crawl_result, "error_message", None)
+                        or "Página sin contenido extraíble o bloqueada por protección anti-bot"
+                    )
 
                 if markdown_text:
                     trimmed = markdown_text[: self.settings.max_markdown_chars_per_page]
@@ -235,15 +253,12 @@ class BankScraperService:
                 else:
                     trimmed = None
                     status = "failed"
-                    err = (
-                        getattr(crawl_result, "error_message", None)
-                        or "Página sin contenido extraíble o bloqueada por protección anti-bot"
-                    )
+                    err = error
             except Exception as exc:
-                logger.warning("Crawl4AI falló para %s: %s", url, exc)
+                logger.warning("Falló la extracción de %s: %s", url, exc)
                 trimmed = None
                 status = "failed"
-                err = str(exc)[:400]
+                err = (str(exc) or type(exc).__name__)[:400]
 
             if self.supabase_repo is not None:
                 try:
@@ -270,9 +285,40 @@ class BankScraperService:
         concurrency = max(1, int(getattr(self.settings, "scrape_concurrency", 4)))
         semaphore = asyncio.Semaphore(concurrency)
 
-        async def _crawl_bounded(crawler: AsyncWebCrawler, target: dict[str, str]) -> dict[str, Any]:
+        async def _crawl_bounded(crawler: AsyncWebCrawler | None, target: dict[str, str]) -> dict[str, Any]:
             async with semaphore:
                 return await _crawl_one(crawler, target)
+
+        pdf_targets = [target for target in to_crawl if _is_pdf_url(target["url"])]
+        to_crawl = [target for target in to_crawl if not _is_pdf_url(target["url"])]
+        results.extend(await asyncio.gather(*(_crawl_bounded(None, target) for target in pdf_targets)))
+        if not to_crawl:
+            return results
+
+        # 2. Importar Crawl4AI de forma diferida (evita crear ~/.crawl4ai al importar el módulo)
+        os.environ.setdefault("CRAWL4_AI_BASE_DIRECTORY", "/tmp/crawl4ai")
+        from crawl4ai import AsyncWebCrawler, BrowserConfig, CacheMode, CrawlerRunConfig
+        from crawl4ai.content_filter_strategy import PruningContentFilter
+        from crawl4ai.markdown_generation_strategy import DefaultMarkdownGenerator
+
+        browser_cfg = BrowserConfig(
+            headless=True,
+            verbose=False,
+        )
+        md_generator = DefaultMarkdownGenerator(
+            content_filter=PruningContentFilter(
+                threshold=0.45,
+                threshold_type="dynamic",
+                min_word_threshold=15,
+            )
+        )
+        run_cfg = CrawlerRunConfig(
+            cache_mode=CacheMode.BYPASS,
+            markdown_generator=md_generator,
+            page_timeout=self.settings.scrape_timeout_seconds * 1000,
+            word_count_threshold=15,
+            remove_overlay_elements=True,
+        )
 
         try:
             async with AsyncWebCrawler(config=browser_cfg) as crawler:

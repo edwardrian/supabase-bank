@@ -16,19 +16,22 @@ Consulta afinada: {refined_query}
 País o región: {country}
 Qué información necesitamos encontrar en las páginas: {extraction_instructions}
 
+Si la consulta pide tasas, busca también tarifarios y boletines oficiales en PDF. Incluye los documentos pertinentes para el producto y país, priorizando la vigencia solicitada.
+
 Devuelve un resumen objetivo con la mayor variedad posible de bancos y productos encontrados (idealmente hasta 10 fuentes oficiales distintas), priorizando sitios oficiales bancarios, cooperativas y entidades reguladoras."""
 
 SYNTHESIZE_SYSTEM = """Eres un asesor financiero imparcial y riguroso.
 Recibes:
 - La pregunta original del usuario y su memoria (`summary` + historial reciente).
 - Las instrucciones de extracción.
-- El contenido real extraído por Crawl4AI de páginas bancarias (y opcionalmente un resumen de respaldo de Google Search).
+- El contenido real extraído de páginas bancarias y documentos PDF (y opcionalmente un resumen de respaldo de Google Search).
 
 Reglas estrictas:
 1. Basa tus cifras (tasas TEA, TCEA, CAT, plazos, cuota inicial, comisiones) EXCLUSIVAMENTE en los datos entregados. Si un dato no aparece en la fuente, indica "No especificada en la página consultada".
 2. Compara claramente las opciones y responde directamente cuál parece más conveniente según el perfil del usuario.
 3. Incluye las URLs reales en cada opción estructurada (`source_url`) y cítalas en la respuesta en Markdown (`summary_answer`).
-4. Responde siempre en español claro, práctico y bien estructurado."""
+4. Cuando una tasa provenga de un PDF, enlaza ese PDF y especifica su fecha o período de vigencia si consta en el documento. Distingue las tasas máximas regulatorias de las tasas ofrecidas por un banco.
+5. Responde siempre en español claro, práctico y bien estructurado."""
 
 EVALUATE_RESPONSE_SYSTEM = """Eres un auditor de calidad para un asistente financiero.
 Evalúa si la respuesta generada contesta de forma útil, concreta y honesta la pregunta del cliente.

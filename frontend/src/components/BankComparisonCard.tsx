@@ -14,6 +14,10 @@ interface Props {
   scrapedPages?: ScrapedPage[];
 }
 
+function isPdfUrl(url: string) {
+  return /\.pdf(?:[?#]|$)/i.test(url);
+}
+
 export function BankComparisonCard({
   data,
   evaluation,
@@ -68,7 +72,7 @@ export function BankComparisonCard({
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 text-sky-400 hover:underline"
                         >
-                          Ver <ExternalLink className="h-3 w-3" />
+                          {isPdfUrl(opt.source_url) ? "Ver PDF" : "Ver"} <ExternalLink className="h-3 w-3" />
                         </a>
                       ) : (
                         <span className="text-slate-500">—</span>
@@ -115,7 +119,7 @@ export function BankComparisonCard({
           >
             <Globe className="h-3 w-3 text-sky-400" />
             <span className="max-w-[160px] truncate">
-              {page.bank_name || page.url}
+              {isPdfUrl(page.url) ? "PDF · " : ""}{page.bank_name || page.url}
             </span>
           </a>
         ))}

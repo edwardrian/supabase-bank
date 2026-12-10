@@ -395,7 +395,7 @@ class GeminiBankService:
             f"Pregunta del cliente:\n{question}\n\n"
             f"Instrucciones de extracción:\n{extraction_instructions}\n\n"
             f"Resumen inicial obtenido vía Google Search Grounding (respaldo):\n{grounding_summary or '(Vacío)'}\n\n"
-            f"Páginas scrapeadas con Crawl4AI:\n{pages_block}"
+            f"Texto extraído de páginas y documentos:\n{pages_block}"
         )
 
         if self.use_cerebras:

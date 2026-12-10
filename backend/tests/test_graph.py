@@ -208,9 +208,10 @@ async def test_redis_memory_falls_back_gracefully_when_offline():
     await memory.close()
 
 
-def test_is_scrapable_url_filters_binaries():
+def test_is_scrapable_url_accepts_web_and_pdf_sources():
     assert _is_scrapable_url("https://www.viabcp.com/creditos/credito-vehicular") is True
-    assert _is_scrapable_url("https://www.banco.com/tarifario.pdf") is False
+    assert _is_scrapable_url("https://www.banco.com/tarifario.PDF?version=2") is True
+    assert _is_scrapable_url("https://www.banco.com/archivo.zip") is False
     assert _is_scrapable_url("mailto:info@banco.com") is False
 
 

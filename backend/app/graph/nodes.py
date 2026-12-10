@@ -119,7 +119,7 @@ class BankGraphNodes:
         targets = state.get("candidate_urls", [])
         count = len(targets)
         detail = (
-            f"Scrapeando {count} página(s) bancaria(s) en paralelo con Crawl4AI..."
+            f"Consultando {count} fuentes bancarias, entre páginas web y documentos..."
             if count > 0
             else "No se resolvieron URLs directas; usando datos verificados de Google Search Grounding..."
         )
