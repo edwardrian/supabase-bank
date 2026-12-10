@@ -18,6 +18,19 @@ function isPdfUrl(url: string) {
   return /\.pdf(?:[?#]|$)/i.test(url);
 }
 
+function SourceLink({ url, label }: { url: string; label: string }) {
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center gap-1 whitespace-nowrap text-sky-400 hover:underline"
+    >
+      {label} <ExternalLink className="h-3 w-3" />
+    </a>
+  );
+}
+
 export function BankComparisonCard({
   data,
   evaluation,
@@ -25,6 +38,17 @@ export function BankComparisonCard({
 }: Props) {
   const options = data?.options || [];
   const recommendations = data?.recommendations || [];
+  const readPdfUrls = new Set(
+    scrapedPages
+      .filter((page) => isPdfUrl(page.url) && ["success", "cached"].includes(page.scrape_status))
+      .map((page) => page.url),
+  );
+  const compact = options.some(
+    (option) => readPdfUrls.has(option.source_url) && /\d/.test(option.interest_rate),
+  );
+  const showWebSource = options.some(
+    (option) => option.source_url && !isPdfUrl(option.source_url),
+  );
 
   return (
     <div className="mt-4 space-y-4">
@@ -39,9 +63,16 @@ export function BankComparisonCard({
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Banco / Producto</th>
                   <th className="px-4 py-2.5 font-medium">Tasa</th>
-                  <th className="px-4 py-2.5 font-medium">Plazo / Monto</th>
-                  <th className="px-4 py-2.5 font-medium">Requisitos</th>
-                  <th className="px-4 py-2.5 font-medium">Fuente</th>
+                  <th scope="col" className="px-4 py-2.5 font-medium">PDF oficial</th>
+                  {!compact && (
+                    <>
+                      <th scope="col" className="px-4 py-2.5 font-medium">Plazo / Monto</th>
+                      <th scope="col" className="px-4 py-2.5 font-medium">Requisitos</th>
+                    </>
+                  )}
+                  {showWebSource && (
+                    <th scope="col" className="px-4 py-2.5 font-medium">Fuente web</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 text-slate-200">
@@ -58,26 +89,30 @@ export function BankComparisonCard({
                     <td className="px-4 py-3 font-medium text-emerald-300">
                       {opt.interest_rate}
                     </td>
-                    <td className="px-4 py-3 text-slate-300">
-                      {opt.term_and_amount}
-                    </td>
-                    <td className="max-w-xs px-4 py-3 text-slate-300">
-                      {opt.key_requirements}
-                    </td>
                     <td className="px-4 py-3">
-                      {opt.source_url ? (
-                        <a
-                          href={opt.source_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-sky-400 hover:underline"
-                        >
-                          {isPdfUrl(opt.source_url) ? "Ver PDF" : "Ver"} <ExternalLink className="h-3 w-3" />
-                        </a>
+                      {isPdfUrl(opt.source_url) ? (
+                        <SourceLink url={opt.source_url} label="Ver PDF" />
                       ) : (
                         <span className="text-slate-500">—</span>
                       )}
                     </td>
+                    {!compact && (
+                      <>
+                        <td className="px-4 py-3 text-slate-300">
+                          {opt.term_and_amount}
+                        </td>
+                        <td className="max-w-xs px-4 py-3 text-slate-300">
+                          {opt.key_requirements}
+                        </td>
+                      </>
+                    )}
+                    {showWebSource && (
+                      <td className="px-4 py-3">
+                        {opt.source_url && !isPdfUrl(opt.source_url) && (
+                          <SourceLink url={opt.source_url} label="Ver fuente" />
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

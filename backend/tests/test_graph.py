@@ -52,7 +52,10 @@ def _make_mocks(eval_results: list[EvaluationResult]):
             return {
                 "grounding_summary": "",
                 "web_search_queries": [f"{refined_query} filetype:pdf"],
-                "grounding_chunks": [{"uri": "https://banco-ejemplo.pe/tarifario.pdf", "title": "Tarifario"}],
+                "grounding_chunks": [
+                    {"uri": "https://banco-ejemplo.pe/tarifario.pdf", "title": "Tarifario"},
+                    {"uri": "https://otro-banco.pe/tarifario.pdf", "title": "Otro banco"},
+                ],
             }
         return {
             "grounding_summary": "BCP y BBVA ofrecen créditos vehiculares.",
@@ -156,7 +159,11 @@ async def test_graph_happy_path_updates_memory_and_supabase(refined_query, produ
     assert gemini_service.refine_query.await_count == 1
     assert scraper_service.resolve_grounding_urls.await_args_list[0].kwargs["max_urls"] == 6
     assert gemini_service.search_with_grounding.await_args.kwargs["pdf_only"] is True
-    assert scraper_service.scrape_urls.await_args.kwargs["targets"][0]["url"].endswith(".pdf")
+    targets = scraper_service.scrape_urls.await_args.kwargs["targets"]
+    assert [target["url"] for target in targets[:2]] == [
+        "https://banco-ejemplo.pe/tarifario.pdf",
+        "https://otro-banco.pe/tarifario.pdf",
+    ]
     assert scraper_service.scrape_urls.await_count == 1
     assert redis_memory.save_turn.await_count == 1
     assert supabase_repo.update_conversation_memory.called

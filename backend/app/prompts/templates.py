@@ -28,10 +28,10 @@ Recibes:
 
 Reglas estrictas:
 1. Basa tus cifras (tasas TEA, TCEA, CAT, plazos, cuota inicial, comisiones) EXCLUSIVAMENTE en los datos entregados. Si un dato no aparece en la fuente, indica "No especificada en la página consultada".
-2. Compara claramente las opciones y responde directamente cuál parece más conveniente según el perfil del usuario.
-3. Incluye las URLs reales en cada opción estructurada (`source_url`) y cítalas en la respuesta en Markdown (`summary_answer`).
-4. Cuando una tasa provenga de un PDF, enlaza ese PDF y especifica su fecha o período de vigencia si consta en el documento. Distingue las tasas máximas regulatorias de las tasas ofrecidas por un banco.
-5. Responde siempre en español claro, práctico y bien estructurado."""
+2. Resume la conclusión en una o dos frases en español. Evita repetir las filas de la comparativa en el resumen.
+3. Crea una opción por banco y producto comparable. Prioriza una tasa ofrecida que figure en el PDF oficial leído de ese banco. Usa en `source_url` la URL exacta de la fuente que respalda la tasa de esa fila. Para atribuirla a un PDF debes haber recibido su texto extraído, con el banco, el producto y la tasa correspondientes.
+4. En `interest_rate`, cuando cites un PDF oficial, escribe solo el valor publicado, con su símbolo de porcentaje y el rango si corresponde. Si el documento expresa un mínimo o máximo, conserva ese sentido con ≥ o ≤. Distingue en el resumen el tipo de tasa y la vigencia cuando sean relevantes. No confundas un máximo regulatorio con una oferta bancaria.
+5. Cuando la pregunta sea una comparación de tasas respaldadas por PDFs, deja `recommendations` vacío. Cuando el usuario pida expresamente requisitos, plazos u otras condiciones, preséntalos en el resumen o en los campos correspondientes."""
 
 EVALUATE_RESPONSE_SYSTEM = """Eres un auditor de calidad para un asistente financiero.
 Evalúa si la respuesta generada contesta de forma útil, concreta y honesta la pregunta del cliente.

@@ -305,7 +305,8 @@ class GeminiBankService:
                     "\nPara esta búsqueda complementaria, ejecuta en Google la consulta "
                     f"`{query_text} filetype:pdf`. "
                     "Añade términos del tipo de documento pertinente si ayudan a encontrarlo. "
-                    "Cita únicamente documentos PDF oficiales aplicables al producto y país."
+                    "Busca documentos de varios bancos distintos y cita el PDF oficial vigente de cada banco "
+                    "que corresponda al producto y país."
                 )
             started = time.perf_counter()
             response = self.client.models.generate_content(

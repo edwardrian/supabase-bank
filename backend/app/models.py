@@ -32,7 +32,7 @@ class BankOption(BaseModel):
     bank_name: str = Field(description="Nombre del banco o entidad financiera.")
     product_name: str = Field(description="Nombre comercial del producto.")
     interest_rate: str = Field(
-        description="Tasa encontrada (TEA, TCEA, CAT, EA, etc.) o 'No especificada'."
+        description="Valor porcentual publicado, con rango o límite si corresponde, o 'No especificada'."
     )
     term_and_amount: str = Field(
         description="Plazos, montos o cuota inicial mencionados."
@@ -42,13 +42,13 @@ class BankOption(BaseModel):
     )
     source_url: str = Field(
         default="",
-        description="URL oficial de donde se obtuvo la información.",
+        description="URL exacta de la fuente de la fila. Si la tasa se extrajo de un PDF oficial, URL de ese PDF.",
     )
 
 
 class BankComparisonData(BaseModel):
     summary_answer: str = Field(
-        description="Respuesta clara en Markdown para el usuario, recomendando opciones y citando fuentes."
+        description="Conclusión en español de una o dos frases. Las fuentes de la comparación van en cada fila."
     )
     options: list[BankOption] = Field(
         default_factory=list,

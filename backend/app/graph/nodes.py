@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import urlparse
 
 from app.graph.state import BankAgentState
 from app.services.gemini_service import GeminiBankService
@@ -108,7 +109,14 @@ class BankGraphNodes:
             max_urls=state.get("max_urls"),
         )
 
-        if not any(is_pdf_url(source["url"]) for source in candidate_urls):
+        limit = state.get("max_urls")
+        pdf_hosts = {
+            urlparse(source["url"]).hostname for source in candidate_urls if is_pdf_url(source["url"])
+        }
+        web_hosts = {
+            urlparse(source["url"]).hostname for source in candidate_urls if not is_pdf_url(source["url"])
+        }
+        if not pdf_hosts or web_hosts - pdf_hosts:
             self.supabase.update_assistant_message(
                 state["message_id"],
                 status="searching",
@@ -122,7 +130,7 @@ class BankGraphNodes:
                     pdf_only=True,
                 )
                 pdf_sources = await self.scraper.resolve_grounding_urls(
-                    pdf_search["grounding_chunks"], max_urls=1, pdf_only=True,
+                    pdf_search["grounding_chunks"], max_urls=limit, pdf_only=True,
                 )
                 search_res = {
                     **search_res,
@@ -130,8 +138,21 @@ class BankGraphNodes:
                     "grounding_chunks": search_res.get("grounding_chunks", []) + pdf_search["grounding_chunks"],
                 }
                 if pdf_sources:
-                    limit = state.get("max_urls") or (len(candidate_urls) + 1)
-                    candidate_urls = (pdf_sources + candidate_urls)[:limit]
+                    unique_sources = {
+                        source["url"]: source for source in [*pdf_sources, *candidate_urls]
+                    }
+                    pdf_by_host = {}
+                    for source in unique_sources.values():
+                        if is_pdf_url(source["url"]):
+                            host = urlparse(source["url"]).hostname
+                            pdf_by_host.setdefault(host, source)
+                    preferred_pdfs = list(pdf_by_host.values())
+                    preferred_urls = {source["url"] for source in preferred_pdfs}
+                    remaining_sources = [
+                        source for source in unique_sources.values()
+                        if source["url"] not in preferred_urls
+                    ]
+                    candidate_urls = (preferred_pdfs + remaining_sources)[:limit]
             except Exception:
                 logger.warning("Falló la búsqueda de documentos bancarios en PDF", exc_info=True)
 
