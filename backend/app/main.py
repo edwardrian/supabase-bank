@@ -201,6 +201,7 @@ async def submit_chat_query(
             supabase_repo=supabase_repo,
             redis_memory=request.app.state.redis_memory,
             settings=request.app.state.settings,
+            max_urls=body.max_urls,
         )
     )
     request.app.state.background_tasks.add(task)

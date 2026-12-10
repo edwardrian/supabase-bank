@@ -2,7 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { Loader2, Radio, Send, Sparkles, AlertCircle } from "lucide-react";
+import {
+  Loader2,
+  Radio,
+  Send,
+  Sparkles,
+  AlertCircle,
+  Globe,
+  Minus,
+  Plus,
+} from "lucide-react";
 
 import { BankComparisonCard } from "@/components/BankComparisonCard";
 import { ConversationSidebar } from "@/components/ConversationSidebar";
@@ -47,6 +56,7 @@ export default function HomePage() {
   >({});
 
   const [question, setQuestion] = useState("");
+  const [maxPages, setMaxPages] = useState(10);
   const [sending, setSending] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
@@ -288,6 +298,7 @@ export default function HomePage() {
       const res = await sendChatQuery(session.access_token, {
         conversation_id: activeConversationId,
         question: text,
+        max_urls: maxPages,
       });
       setQuestion("");
       if (!activeConversationId || activeConversationId !== res.conversation_id) {
@@ -479,27 +490,58 @@ export default function HomePage() {
           onSubmit={handleSendQuestion}
           className="border-t border-slate-800/80 bg-[#0b101d] px-6 py-4"
         >
-          <div className="mx-auto flex max-w-4xl items-center gap-3">
-            <input
-              type="text"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Ej.: ¿Dónde saco el crédito más barato para un carro con 20% de inicial?"
-              disabled={sending}
-              className="flex-1 rounded-xl border border-slate-700/80 bg-slate-950 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
-            />
-            <button
-              type="submit"
-              disabled={sending || !question.trim()}
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+          <div className="mx-auto flex max-w-4xl flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3">
+            <div
+              className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-slate-700/80 bg-slate-950 px-2.5 py-2 text-xs text-slate-300 sm:self-auto"
+              title="Cantidad de páginas bancarias a buscar y scrapear"
             >
-              {sending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Send className="h-4 w-4" />
-              )}
-              Consultar
-            </button>
+              <Globe className="h-3.5 w-3.5 text-emerald-400" />
+              <span className="text-slate-400">Páginas</span>
+              <button
+                type="button"
+                aria-label="Disminuir páginas a buscar"
+                disabled={sending || maxPages <= 1}
+                onClick={() => setMaxPages((prev) => Math.max(1, prev - 1))}
+                className="flex h-6 w-6 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-200 transition hover:border-emerald-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Minus className="h-3 w-3" />
+              </button>
+              <span className="w-6 text-center font-semibold tabular-nums text-white">
+                {maxPages}
+              </span>
+              <button
+                type="button"
+                aria-label="Aumentar páginas a buscar"
+                disabled={sending || maxPages >= 15}
+                onClick={() => setMaxPages((prev) => Math.min(15, prev + 1))}
+                className="flex h-6 w-6 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-200 transition hover:border-emerald-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+            </div>
+
+            <div className="flex flex-1 items-center gap-3">
+              <input
+                type="text"
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                placeholder="Ej.: ¿Dónde saco el crédito más barato para un carro con 20% de inicial?"
+                disabled={sending}
+                className="flex-1 rounded-xl border border-slate-700/80 bg-slate-950 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+              />
+              <button
+                type="submit"
+                disabled={sending || !question.trim()}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {sending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+                Consultar
+              </button>
+            </div>
           </div>
         </form>
       </main>

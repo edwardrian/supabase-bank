@@ -126,6 +126,7 @@ async def test_graph_happy_path_updates_memory_and_supabase():
             "message_id": "msg-1",
             "langsmith_run_id": "00000000-0000-0000-0000-000000000001",
             "user_question": "¿Dónde puedo sacar el crédito más barato para un carro?",
+            "max_urls": 6,
             "retries": 0,
             "max_retries": 1,
         }
@@ -136,6 +137,7 @@ async def test_graph_happy_path_updates_memory_and_supabase():
     assert result["messages"][0]["role"] == "user"
     assert result["messages"][1]["role"] == "assistant"
     assert gemini_service.refine_query.await_count == 1
+    assert scraper_service.resolve_grounding_urls.await_args.kwargs["max_urls"] == 6
     assert scraper_service.scrape_urls.await_count == 1
     assert redis_memory.save_turn.await_count == 1
     assert supabase_repo.update_conversation_memory.called

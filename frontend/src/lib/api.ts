@@ -87,7 +87,7 @@ export async function deleteConversation(
 
 export async function sendChatQuery(
   accessToken: string,
-  payload: { conversation_id?: string | null; question: string }
+  payload: { conversation_id?: string | null; question: string; max_urls?: number }
 ): Promise<{
   conversation_id: string;
   user_message_id: string;

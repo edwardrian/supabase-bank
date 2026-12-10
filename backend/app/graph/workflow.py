@@ -77,9 +77,11 @@ async def run_bank_research_graph(
     supabase_repo: SupabaseRepository,
     redis_memory: RedisConversationMemory,
     settings: Settings | None = None,
+    max_urls: int | None = None,
 ) -> dict[str, Any] | None:
     """Ejecuta el grafo con `run_id` determinista para tracing y feedback en LangSmith."""
     cfg = settings or get_settings()
+    effective_max_urls = max(1, min(15, max_urls or cfg.max_urls_to_scrape))
     gemini_service = GeminiBankService(cfg)
     scraper_service = BankScraperService(cfg, supabase_repo=supabase_repo)
     langsmith_service = LangSmithFeedbackService(cfg)
@@ -98,6 +100,7 @@ async def run_bank_research_graph(
         "conversation_id": conversation_id,
         "message_id": message_id,
         "langsmith_run_id": langsmith_run_id,
+        "max_urls": effective_max_urls,
         "messages": [{"role": "user", "content": user_question}],
         "user_question": user_question,
         "retries": 0,
@@ -128,6 +131,7 @@ async def run_bank_research_graph(
             "llm_provider": cfg.active_llm_provider,
             "llm_model": cfg.active_llm_model,
             "search_model": cfg.gemini_model,
+            "max_urls": effective_max_urls,
             "agent_id": cfg.langsmith_agent_id,
             "environment": cfg.langsmith_agent_environment,
         },

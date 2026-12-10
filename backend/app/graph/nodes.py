@@ -104,7 +104,8 @@ class BankGraphNodes:
         )
 
         candidate_urls = await self.scraper.resolve_grounding_urls(
-            search_res.get("grounding_chunks", [])
+            search_res.get("grounding_chunks", []),
+            max_urls=state.get("max_urls"),
         )
 
         return {

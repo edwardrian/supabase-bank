@@ -103,6 +103,7 @@ class CreateConversationRequest(BaseModel):
 class ChatRequest(BaseModel):
     conversation_id: str | None = None
     question: str = Field(min_length=2, max_length=4000)
+    max_urls: int | None = Field(default=None, ge=1, le=15)
 
 
 class ChatAcceptedResponse(BaseModel):

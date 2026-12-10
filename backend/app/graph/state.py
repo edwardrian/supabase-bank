@@ -10,6 +10,7 @@ class BankAgentState(TypedDict, total=False):
     message_id: str
     langsmith_run_id: str
     is_first_turn: bool
+    max_urls: int
 
     # Entrada y memoria larga (Redis + Postgres)
     messages: list[dict[str, str]]
