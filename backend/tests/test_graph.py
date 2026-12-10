@@ -47,13 +47,20 @@ def _make_mocks(eval_results: list[EvaluationResult]):
             conversation_title="Crédito vehicular más barato",
         )
     )
-    gemini_service.search_with_grounding = AsyncMock(
-        return_value={
+    async def search_sources(*, refined_query, country, extraction_instructions, pdf_only=False):
+        if pdf_only:
+            return {
+                "grounding_summary": "",
+                "web_search_queries": [f"{refined_query} filetype:pdf"],
+                "grounding_chunks": [{"uri": "https://banco-ejemplo.pe/tarifario.pdf", "title": "Tarifario"}],
+            }
+        return {
             "grounding_summary": "BCP y BBVA ofrecen créditos vehiculares.",
             "web_search_queries": ["credito vehicular tasas Peru"],
             "grounding_chunks": [{"uri": "https://banco-ejemplo.pe/vehicular", "title": "Banco Ejemplo"}],
         }
-    )
+
+    gemini_service.search_with_grounding = AsyncMock(side_effect=search_sources)
     gemini_service.synthesize_answer = AsyncMock(
         return_value=BankComparisonData(
             summary_answer="Banco Ejemplo ofrece una TEA desde 10.5% hasta 60 meses.",
@@ -76,9 +83,10 @@ def _make_mocks(eval_results: list[EvaluationResult]):
     )
 
     scraper_service = MagicMock()
-    scraper_service.resolve_grounding_urls = AsyncMock(
-        return_value=[{"url": "https://banco-ejemplo.pe/vehicular", "bank_name": "Banco Ejemplo"}]
-    )
+    async def resolve_sources(chunks, max_urls=None, *, pdf_only=False):
+        return [{"url": chunk["uri"], "bank_name": chunk["title"]} for chunk in chunks]
+
+    scraper_service.resolve_grounding_urls = AsyncMock(side_effect=resolve_sources)
     scraper_service.scrape_urls = AsyncMock(
         return_value=[
             {
@@ -137,7 +145,9 @@ async def test_graph_happy_path_updates_memory_and_supabase():
     assert result["messages"][0]["role"] == "user"
     assert result["messages"][1]["role"] == "assistant"
     assert gemini_service.refine_query.await_count == 1
-    assert scraper_service.resolve_grounding_urls.await_args.kwargs["max_urls"] == 6
+    assert scraper_service.resolve_grounding_urls.await_args_list[0].kwargs["max_urls"] == 6
+    assert gemini_service.search_with_grounding.await_args.kwargs["pdf_only"] is True
+    assert scraper_service.scrape_urls.await_args.kwargs["targets"][0]["url"].endswith(".pdf")
     assert scraper_service.scrape_urls.await_count == 1
     assert redis_memory.save_turn.await_count == 1
     assert supabase_repo.update_conversation_memory.called

@@ -289,6 +289,7 @@ class GeminiBankService:
         refined_query: str,
         country: str,
         extraction_instructions: str,
+        pdf_only: bool = False,
     ) -> dict[str, Any]:
         """Usa Gemini con Google Search Grounding para descubrir URLs bancarias reales."""
         clean_query = _sanitize_search_query(refined_query) or refined_query
@@ -299,6 +300,12 @@ class GeminiBankService:
                 country=country,
                 extraction_instructions=extraction_instructions,
             )
+            if pdf_only:
+                prompt += (
+                    "\nPara esta búsqueda complementaria, ejecuta en Google la consulta "
+                    f"`{query_text} tarifario tasas filetype:pdf`. "
+                    "Cita únicamente documentos PDF oficiales aplicables al producto y país."
+                )
             started = time.perf_counter()
             response = self.client.models.generate_content(
                 model=self.settings.gemini_model,
@@ -344,7 +351,7 @@ class GeminiBankService:
 
         def _call() -> dict[str, Any]:
             result = _run_grounding(clean_query)
-            if not result["grounding_chunks"]:
+            if not result["grounding_chunks"] and not pdf_only:
                 # Fallback con consulta más simple para forzar resultados web reales
                 simple_words = [w for w in clean_query.split() if len(w) > 2][:6]
                 fallback_query = " ".join(simple_words)

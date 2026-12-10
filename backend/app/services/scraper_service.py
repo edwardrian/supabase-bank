@@ -37,7 +37,7 @@ def _is_scrapable_url(url: str) -> bool:
     return True
 
 
-def _is_pdf_url(url: str) -> bool:
+def is_pdf_url(url: str) -> bool:
     return urlparse(url).path.lower().endswith(".pdf")
 
 
@@ -84,6 +84,8 @@ class BankScraperService:
         self,
         grounding_chunks: list[dict[str, str]],
         max_urls: int | None = None,
+        *,
+        pdf_only: bool = False,
     ) -> list[dict[str, str]]:
         """Sigue redirects de vertexaisearch.cloud.google.com para obtener las URLs reales."""
         limit = max_urls or self.settings.max_urls_to_scrape
@@ -111,7 +113,7 @@ class BankScraperService:
                         logger.warning("No se pudo resolver redirect %s: %s", raw_uri, exc)
                         return None
 
-            if not _is_scrapable_url(final_url):
+            if not _is_scrapable_url(final_url) or (pdf_only and not is_pdf_url(final_url)):
                 return None
 
             return {
@@ -127,7 +129,7 @@ class BankScraperService:
         }
         async with httpx.AsyncClient(timeout=10.0, headers=headers) as client:
             resolved_raw = await asyncio.gather(
-                *(_resolve_one(client, ch) for ch in grounding_chunks[: limit * 3])
+                *(_resolve_one(client, ch) for ch in grounding_chunks[: max(limit * 3, 15 if pdf_only else 0)])
             )
 
         deduped: list[dict[str, str]] = []
@@ -289,8 +291,8 @@ class BankScraperService:
             async with semaphore:
                 return await _crawl_one(crawler, target)
 
-        pdf_targets = [target for target in to_crawl if _is_pdf_url(target["url"])]
-        to_crawl = [target for target in to_crawl if not _is_pdf_url(target["url"])]
+        pdf_targets = [target for target in to_crawl if is_pdf_url(target["url"])]
+        to_crawl = [target for target in to_crawl if not is_pdf_url(target["url"])]
         results.extend(await asyncio.gather(*(_crawl_bounded(None, target) for target in pdf_targets)))
         if not to_crawl:
             return results

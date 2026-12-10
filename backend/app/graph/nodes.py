@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from app.graph.state import BankAgentState
 from app.services.gemini_service import GeminiBankService
 from app.services.langsmith_service import LangSmithFeedbackService
 from app.services.redis_memory import RedisConversationMemory
-from app.services.scraper_service import BankScraperService
+from app.services.scraper_service import BankScraperService, is_pdf_url
 from app.services.supabase_client import SupabaseRepository
 
 logger = logging.getLogger(__name__)
@@ -108,6 +109,36 @@ class BankGraphNodes:
             max_urls=state.get("max_urls"),
         )
 
+        search_terms = f"{state['refined_query']} {state.get('product_type', '')}"
+        if re.search(r"\b(tasas?|inter[eé]s|tea|tcea|cat|cr[eé]ditos?|pr[eé]stamos?|tarifarios?|pdf)\b", search_terms, re.I) and not any(
+            is_pdf_url(source["url"]) for source in candidate_urls
+        ):
+            self.supabase.update_assistant_message(
+                state["message_id"],
+                status="searching",
+                status_detail="Buscando tarifarios y boletines oficiales en PDF...",
+            )
+            try:
+                pdf_search = await self.gemini.search_with_grounding(
+                    refined_query=state["refined_query"],
+                    country=state.get("country", "Latinoamérica"),
+                    extraction_instructions=state["extraction_instructions"],
+                    pdf_only=True,
+                )
+                pdf_sources = await self.scraper.resolve_grounding_urls(
+                    pdf_search["grounding_chunks"], max_urls=1, pdf_only=True,
+                )
+                search_res = {
+                    **search_res,
+                    "web_search_queries": search_res.get("web_search_queries", []) + pdf_search["web_search_queries"],
+                    "grounding_chunks": search_res.get("grounding_chunks", []) + pdf_search["grounding_chunks"],
+                }
+                if pdf_sources:
+                    limit = state.get("max_urls") or (len(candidate_urls) + 1)
+                    candidate_urls = (pdf_sources + candidate_urls)[:limit]
+            except Exception:
+                logger.warning("Falló la búsqueda de tarifarios PDF", exc_info=True)
+
         return {
             "grounding_summary": search_res.get("grounding_summary", ""),
             "web_search_queries": search_res.get("web_search_queries", []),
@@ -118,8 +149,9 @@ class BankGraphNodes:
     async def scrape_banks(self, state: BankAgentState) -> dict[str, Any]:
         targets = state.get("candidate_urls", [])
         count = len(targets)
+        pdf_count = sum(is_pdf_url(target["url"]) for target in targets)
         detail = (
-            f"Consultando {count} fuentes bancarias, entre páginas web y documentos..."
+            f"Consultando {count} fuentes bancarias ({pdf_count} PDF)..."
             if count > 0
             else "No se resolvieron URLs directas; usando datos verificados de Google Search Grounding..."
         )
