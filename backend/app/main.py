@@ -3,10 +3,13 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 import logging
+from time import perf_counter
+from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from langsmith import uuid7
+from starlette.concurrency import run_in_threadpool
 
 from app.auth import get_current_user, get_supabase_repo
 from app.config import get_settings
@@ -22,6 +25,8 @@ from app.models import (
     InstantAuthResponse,
 )
 from app.services.langsmith_service import LangSmithFeedbackService
+from app.services.llamaparse import LlamaParseError, LlamaParseTimeout, TIER, parse_with_llamaparse
+from app.services.pdf_markdown import PdfConversionError, convert_pdf_to_markdown, count_pdf_pages
 from app.services.redis_memory import RedisConversationMemory
 from app.services.supabase_client import SupabaseRepository
 
@@ -30,6 +35,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger(__name__)
+MAX_PDF_BYTES = 10 * 1024 * 1024
 
 
 @asynccontextmanager
@@ -94,6 +100,73 @@ async def health(request: Request):
         "langsmith_agent_id": cfg.langsmith_agent_id,
         "langsmith_environment": cfg.langsmith_agent_environment,
     }
+
+
+@app.post(
+    "/api/documents/pdf-to-markdown",
+    response_class=Response,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}},
+        }
+    },
+    responses={
+        200: {"description": "Descarga Markdown", "content": {"text/markdown": {}}},
+        413: {"description": "PDF demasiado grande"},
+        415: {"description": "Se requiere application/pdf"},
+        422: {"description": "PDF inválido, protegido o sin texto extraíble"},
+        502: {"description": "La conversión con LlamaParse falló"},
+        503: {"description": "LlamaParse no está configurado"},
+        504: {"description": "LlamaParse superó el tiempo de espera"},
+    },
+)
+async def download_pdf_markdown(
+    request: Request,
+    user: AuthenticatedUser = Depends(get_current_user),
+    provider: Literal["local", "llamaparse"] = "local",
+) -> Response:
+    """Convierte el cuerpo binario de un PDF en una descarga Markdown."""
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/pdf":
+        raise HTTPException(status_code=415, detail="Envía el PDF con Content-Type: application/pdf.")
+
+    if provider == "llamaparse":
+        api_key = get_settings().llama_cloud_api_key.get_secret_value().strip()
+        if not api_key:
+            raise HTTPException(status_code=503, detail="Configura LLAMA_CLOUD_API_KEY en el servidor.")
+
+    document = bytearray()
+    async for chunk in request.stream():
+        if len(document) + len(chunk) > MAX_PDF_BYTES:
+            raise HTTPException(status_code=413, detail="El PDF supera el límite de 10 MiB.")
+        document.extend(chunk)
+
+    started = perf_counter()
+    headers = {"Cache-Control": "no-store", "X-PDF-Provider": provider}
+    try:
+        if provider == "local":
+            markdown = await run_in_threadpool(convert_pdf_to_markdown, document)
+            headers["Content-Disposition"] = 'attachment; filename="documento.md"'
+        else:
+            page_count = await run_in_threadpool(count_pdf_pages, document)
+            parsed = await parse_with_llamaparse(document, page_count, api_key)
+            markdown = parsed.markdown
+            headers.update({
+                "Content-Disposition": 'attachment; filename="documento-llamaparse.md"',
+                "X-LlamaParse-Job-Id": parsed.job_id,
+                "X-LlamaParse-Tier": TIER,
+            })
+            if parsed.credits is not None:
+                headers["X-LlamaParse-Credits"] = str(parsed.credits)
+    except PdfConversionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except LlamaParseTimeout as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except LlamaParseError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    headers["Server-Timing"] = f"pdf;dur={(perf_counter() - started) * 1000:.1f}"
+    return Response(content=markdown, media_type="text/markdown", headers=headers)
 
 
 @app.post("/api/auth/instant", response_model=InstantAuthResponse)
