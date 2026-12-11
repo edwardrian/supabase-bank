@@ -4,10 +4,12 @@ from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any
 
+from storage3.exceptions import StorageApiError
 from supabase import Client, create_client
 
 from app.config import Settings, get_settings
 from app.models import AuthenticatedUser
+from app.services.tariff_catalog import TARIFF_BUCKET
 
 logger = logging.getLogger(__name__)
 
@@ -235,6 +237,51 @@ class SupabaseRepository:
             .execute()
         )
         return res.data[0] if res.data else None
+
+    def has_tariff_document(self, sha256: str, provider: str) -> bool:
+        result = (
+            self.client.table("bank_tariff_documents").select("sha256")
+            .eq("sha256", sha256).eq("provider", provider).limit(1).execute()
+        )
+        return bool(result.data)
+
+    def save_tariff_document(
+        self, sha256: str, provider: str, pdf: bytes, markdown: str, parser_job_id: str | None,
+    ) -> None:
+        bucket = self.client.storage.from_(TARIFF_BUCKET)
+        try:
+            bucket.upload(f"{sha256}.pdf", pdf, {"content-type": "application/pdf", "upsert": "false"})
+        except StorageApiError as exc:
+            if exc.code not in {"Duplicate", "ResourceAlreadyExists", "KeyAlreadyExists"} and str(exc.status) != "409":
+                raise
+        self.client.table("bank_tariff_documents").upsert(
+            {"sha256": sha256, "provider": provider, "markdown": markdown, "parser_job_id": parser_job_id},
+            on_conflict="sha256,provider",
+            ignore_duplicates=True,
+        ).execute()
+
+    def publish_tariff_reference(self, reference: dict[str, Any]) -> dict[str, Any]:
+        identity = ("country_key", "bank_key", "effective_month", "sha256", "provider")
+        table = "bank_tariff_references"
+        result = self.client.table(table).upsert(
+            reference, on_conflict=",".join(identity), ignore_duplicates=True,
+        ).execute()
+        if result.data:
+            return result.data[0]
+        existing = self.client.table(table).select("*")
+        for field in identity:
+            existing = existing.eq(field, reference[field])
+        return existing.single().execute().data
+
+    def find_bank_tariffs(
+        self, country_key: str | None, bank_key: str | None, month: str | None, limit: int,
+    ) -> list[dict[str, Any]]:
+        return self.client.rpc("find_bank_tariffs", {
+            "requested_country": country_key,
+            "requested_bank": bank_key,
+            "requested_month": month,
+            "max_results": limit,
+        }).execute().data or []
 
     # --- Scraped Pages (trazabilidad + caché temporal) ---
 

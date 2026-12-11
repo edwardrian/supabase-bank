@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     # Supabase (Secret / Private Key - SOLO Backend)
     supabase_url: str = ""
     supabase_secret_key: str = ""
+    tariff_publish_token: SecretStr = SecretStr("")
 
     # LlamaParse se habilita únicamente para solicitudes que eligen ese proveedor.
     llama_cloud_api_key: SecretStr = SecretStr("")

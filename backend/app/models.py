@@ -22,6 +22,12 @@ class RefinedQueryResult(BaseModel):
         default="crédito bancario",
         description="Tipo de producto financiero (ej. crédito vehicular, hipotecario, tarjeta, préstamo personal).",
     )
+    target_bank: str = Field(
+        default="", description="Nombre del único banco solicitado explícitamente, o cadena vacía.",
+    )
+    effective_month: str = Field(
+        default="", description="Mes y año explícitos en formato AAAA-MM, o cadena vacía.",
+    )
     conversation_title: str = Field(
         default="Consulta bancaria",
         description="Título corto (máx. 6 palabras) para mostrar en la barra lateral.",
@@ -44,6 +50,10 @@ class BankOption(BaseModel):
         default="",
         description="URL exacta de la fuente de la fila. Si la tasa se extrajo de un PDF oficial, URL de ese PDF.",
     )
+
+    source_page: int = Field(default=0, description="Página del tarifario que respalda la fila, o 0.")
+    tariff_month: str = Field(default="", description="Vigencia del catálogo, asignada por el backend.")
+    tariff_reference_id: str = Field(default="", description="Referencia del catálogo, asignada por el backend.")
 
 
 class BankComparisonData(BaseModel):

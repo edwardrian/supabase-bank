@@ -69,7 +69,7 @@ Abre [http://localhost:3000](http://localhost:3000), ingresa tu correo para reci
 ## Comparar la conversión PDF a Markdown
 
 `POST /api/documents/pdf-to-markdown` acepta el PDF como cuerpo binario, con
-`Content-Type: application/pdf` y un token Bearer de sesión de Supabase. Admite
+`Content-Type: application/pdf`. Admite solicitudes sin sesión y archivos de
 hasta 10 MiB y 100 páginas. `provider=local` es el valor predeterminado.
 Para `provider=llamaparse`, configura `LLAMA_CLOUD_API_KEY` con una clave de
 tu cuenta en el entorno del backend o en su archivo ignorado `backend/.env`.
@@ -78,22 +78,18 @@ envía el PDF a LlamaCloud con el nivel Agentic, OCR en español e inglés y
 tablas HTML dentro del Markdown para conservar celdas combinadas. LlamaCloud
 aplica su propia [retención de archivos y resultados][llamaparse-retention].
 
-Con el backend local en el puerto 8000 y `SUPABASE_ACCESS_TOKEN` en tu shell
-con el token de una sesión válida, ejecuta desde un directorio para los
-resultados:
+Con el backend local en el puerto 8000, ejecuta desde un directorio para los resultados:
 
 ```sh
 curl -fSL -o pichincha-diciembre-2026.pdf \
   'https://www.pichincha.com/sites/default/files/documents/2026-12/tarifario-web-diciembre-2026-3.pdf'
 
 curl -fsS -D local.headers -o local.md -w 'Local: %{time_total} s\n' \
-  -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
   -H 'Content-Type: application/pdf' \
   --data-binary @pichincha-diciembre-2026.pdf \
   'http://localhost:8000/api/documents/pdf-to-markdown?provider=local'
 
 curl -fsS -D llamaparse.headers -o llamaparse.md -w 'LlamaParse: %{time_total} s\n' \
-  -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
   -H 'Content-Type: application/pdf' \
   --data-binary @pichincha-diciembre-2026.pdf \
   'http://localhost:8000/api/documents/pdf-to-markdown?provider=llamaparse'
@@ -146,3 +142,27 @@ referencia antes de comparar el costo.
 
 [llamaparse-retention]: https://developers.llamaindex.ai/llamaparse/general/data_retention/
 [llamaparse-pricing]: https://developers.llamaindex.ai/llamaparse/general/pricing/
+
+## Catálogo mensual de tarifarios de BankRadar
+
+1. Ejecuta [`002_tariff_catalog.sql`](supabase/migrations/002_tariff_catalog.sql) en el SQL Editor del mismo proyecto de Supabase usado por el backend, después de `001_initial_schema.sql`. La migración crea el bucket privado `bank-tariffs` y las tablas del catálogo.
+2. Genera un token con `openssl rand -hex 32`, guárdalo como `TARIFF_PUBLISH_TOKEN` en `backend/.env` y reinicia FastAPI. Comparte el token solo con los operadores que verifican la procedencia de los tarifarios. Para el comando de carga, define la variable del mismo nombre en tu terminal.
+3. Envía los bytes del PDF a FastAPI. Este ejemplo usa el documento de Banco Internacional de diciembre de 2026.
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --request POST \
+  --url 'http://localhost:8000/api/documents/bank-tariffs' \
+  --url-query 'bank=Banco Internacional' \
+  --url-query 'country=Ecuador' \
+  --url-query 'effective_month=2026-12' \
+  --url-query 'provenance=Copia aportada para el catálogo de BankRadar' \
+  --url-query 'provider=local' \
+  --header "Authorization: Bearer ${TARIFF_PUBLISH_TOKEN}" \
+  --header 'Content-Type: application/pdf' \
+  --data-binary "@$HOME/Downloads/TarifarioNuevoFormatoPizarraMarcadeAguaDic26.pdf"
+```
+
+Si dispones de una URL de origen verificada, añádela con `--url-query 'source_url=…'`. Puedes elegir `provider=llamaparse` con `LLAMA_CLOUD_API_KEY` configurada. El backend conserva el PDF original por SHA-256 y el Markdown por huella y proveedor. Reenviar los mismos bytes, banco, país, mes y proveedor devuelve la misma referencia. Cargar otros bytes para ese mes conserva ambas versiones. Publicar el mismo archivo para otro mes reutiliza el PDF y su conversión.
+
+LangGraph busca primero la referencia del mes pedido o la última disponible al mes actual. Para comparaciones, puede completar la cobertura con búsquedas web. La respuesta muestra el mes y la página del tarifario, con enlace al origen cuando se registró.

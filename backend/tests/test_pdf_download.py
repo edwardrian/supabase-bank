@@ -8,18 +8,14 @@ from pydantic import SecretStr
 from pypdf import PdfWriter
 
 from app import main
-from app.auth import get_supabase_repo
-from app.models import AuthenticatedUser
 from app.services import llamaparse
 
 ROUTE = "/api/documents/pdf-to-markdown?provider=llamaparse"
-HEADERS = {"Authorization": "Bearer test-session", "Content-Type": "application/pdf"}
+HEADERS = {"Content-Type": "application/pdf"}
 
 
 @pytest.fixture
 def client(monkeypatch):
-    repo = SimpleNamespace(verify_jwt=lambda _: AuthenticatedUser(id="test", email="test@example.com"))
-    monkeypatch.setitem(main.app.dependency_overrides, get_supabase_repo, lambda: repo)
     monkeypatch.setattr(main, "get_settings", lambda: SimpleNamespace(llama_cloud_api_key=SecretStr("test-key")))
     return TestClient(main.app)
 

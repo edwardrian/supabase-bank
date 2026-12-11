@@ -39,7 +39,7 @@ export function BankComparisonCard({
   const options = data?.options || [];
   const recommendations = data?.recommendations || [];
   const showWebSource = options.some(
-    (option) => option.source_url && !isPdfUrl(option.source_url),
+    (option) => option.source_url && !option.tariff_month && !isPdfUrl(option.source_url),
   );
 
   return (
@@ -79,7 +79,14 @@ export function BankComparisonCard({
                       {opt.interest_rate}
                     </td>
                     <td className="px-4 py-3">
-                      {isPdfUrl(opt.source_url) ? (
+                      {opt.tariff_month ? (
+                        <div className="whitespace-nowrap text-slate-300">
+                          <div>Tarifario {opt.tariff_month} · pág. {opt.source_page}</div>
+                          {opt.source_url && (
+                            <SourceLink url={opt.source_url} label="Ver origen" />
+                          )}
+                        </div>
+                      ) : isPdfUrl(opt.source_url) ? (
                         <SourceLink url={opt.source_url} label="Ver PDF" />
                       ) : (
                         <span className="text-slate-500">—</span>
@@ -104,7 +111,7 @@ export function BankComparisonCard({
                     </td>
                     {showWebSource && (
                       <td className="px-4 py-3">
-                        {opt.source_url && !isPdfUrl(opt.source_url) && (
+                        {opt.source_url && !opt.tariff_month && !isPdfUrl(opt.source_url) && (
                           <SourceLink url={opt.source_url} label="Ver fuente" />
                         )}
                       </td>

@@ -34,6 +34,9 @@ export interface BankOption {
   term_and_amount?: string;
   key_requirements: string;
   source_url: string;
+  source_page?: number;
+  tariff_month?: string;
+  tariff_reference_id?: string;
 }
 
 export interface BankComparisonData {

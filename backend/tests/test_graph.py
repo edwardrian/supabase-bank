@@ -28,6 +28,7 @@ def _make_mocks(eval_results: list[EvaluationResult]):
     supabase_repo = MagicMock()
     supabase_repo.get_conversation.return_value = {"id": "conv-1", "summary": "Busca auto en Perú"}
     supabase_repo.get_recent_messages.return_value = []
+    supabase_repo.find_bank_tariffs.return_value = []
 
     redis_memory = MagicMock()
     redis_memory.load = AsyncMock(
@@ -402,3 +403,57 @@ def test_langsmith_feedback_uses_agent_address():
         "id": "supabase-banks",
         "environment": "PRODUCTION",
     }
+
+
+@pytest.mark.parametrize("cited_page", [5, 99])
+async def test_targeted_catalog_lookup_prefers_cited_pdf_or_falls_back(cited_page):
+    repo, memory, gemini, scraper, langsmith = _make_mocks([
+        EvaluationResult(passed=True, score=1.0, feedback="Fuente suficiente"),
+    ])
+    gemini.refine_query.return_value = RefinedQueryResult(
+        refined_query="crédito hipotecario Banco Ejemplo Perú diciembre 2026",
+        extraction_instructions="Extraer la tasa inmobiliaria.",
+        country="Perú", target_bank="Banco Ejemplo", effective_month="2026-12",
+    )
+    source_url = "https://banco-ejemplo.pe/diciembre.pdf"
+    repo.find_bank_tariffs.return_value = [{
+        "id": "catalog-reference", "bank_name": "Banco Ejemplo",
+        "effective_month": "2026-12-01", "source_url": source_url,
+        "markdown": "## Página 4\n\nAvalúos\n\n## Página 5\n\nInmobiliario 8.80%",
+    }]
+    extract_web = gemini.synthesize_answer.side_effect
+
+    async def extract(*, scraped_pages, **kwargs):
+        if scraped_pages[0]["url"] != source_url:
+            return await extract_web(scraped_pages=scraped_pages, **kwargs)
+        return BankComparisonData(summary_answer="Tasa del tarifario", options=[
+            BankOption(
+                bank_name="Nombre de prueba del modelo", product_name="Crédito inmobiliario",
+                interest_rate="8.80%", key_requirements="", source_url="", source_page=cited_page,
+            )
+        ])
+
+    gemini.synthesize_answer.side_effect = extract
+    graph = build_bank_graph(BankGraphNodes(
+        supabase_repo=repo, redis_memory=memory, gemini_service=gemini,
+        scraper_service=scraper, langsmith_service=langsmith,
+    ))
+    result = await graph.ainvoke({
+        "user_id": "user-1", "conversation_id": "conv-1", "message_id": "msg-1",
+        "user_question": "¿Qué tasa hipotecaria ofreció Banco Ejemplo en diciembre de 2026?",
+        "max_urls": 6, "max_retries": 0,
+    })
+
+    repo.find_bank_tariffs.assert_called_once_with("peru", "banco ejemplo", "2026-12-01", 6)
+    options = result["extracted_data"]["options"]
+    if cited_page == 5:
+        gemini.search_with_grounding.assert_not_awaited()
+        (option,) = options
+        assert option["bank_name"] == "Banco Ejemplo"
+        assert option["source_url"] == source_url
+        assert option["source_page"] == 5
+        assert option["tariff_month"] == "2026-12"
+        assert option["tariff_reference_id"] == "catalog-reference"
+    else:
+        gemini.search_with_grounding.assert_awaited()
+        assert options and not any(option["tariff_reference_id"] for option in options)
