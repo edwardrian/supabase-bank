@@ -22,6 +22,8 @@ class BankAgentState(TypedDict, total=False):
     refined_query: str
     extraction_instructions: str
     country: str
+    target_bank: str
+    effective_month: str
     product_type: str
     conversation_title: str
 
@@ -30,6 +32,8 @@ class BankAgentState(TypedDict, total=False):
     web_search_queries: list[str]
     grounding_chunks: list[dict[str, str]]
     candidate_urls: list[dict[str, str]]
+    catalog_pages: list[dict[str, Any]]
+    catalog_options: list[dict[str, Any]]
 
     # Paso 3: Scraping con Crawl4AI
     scraped_pages: list[dict[str, Any]]

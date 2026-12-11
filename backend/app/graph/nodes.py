@@ -12,6 +12,7 @@ from app.services.langsmith_service import LangSmithFeedbackService
 from app.services.redis_memory import RedisConversationMemory
 from app.services.scraper_service import BankScraperService, is_pdf_url
 from app.services.supabase_client import SupabaseRepository
+from app.services.tariff_catalog import parse_tariff_month, tariff_excerpt, tariff_key
 
 logger = logging.getLogger(__name__)
 
@@ -89,29 +90,120 @@ class BankGraphNodes:
             "refined_query": refined.refined_query,
             "extraction_instructions": refined.extraction_instructions,
             "country": refined.country,
+            "target_bank": refined.target_bank,
+            "effective_month": refined.effective_month,
             "product_type": refined.product_type,
             "conversation_title": refined.conversation_title,
         }
 
+    async def _extract_catalog_option(
+        self, state: BankAgentState, tariff: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        month = tariff["effective_month"][:7]
+        excerpt, page_numbers = tariff_excerpt(
+            tariff["markdown"],
+            f"{state['user_question']} {state['refined_query']} {state.get('product_type', '')}",
+        )
+        if not excerpt:
+            return None
+        page = {
+            "bank_name": tariff["bank_name"],
+            "url": tariff["source_url"] or "",
+            "raw_markdown": excerpt,
+            "scrape_status": "success",
+        }
+        comparison = await self.gemini.synthesize_answer(
+            question=state["user_question"],
+            summary=state.get("summary", ""),
+            recent_messages=state.get("recent_messages", []),
+            extraction_instructions=(
+                f"{state['extraction_instructions']}\n"
+                f"Tarifario del catálogo para {tariff['bank_name']}, vigencia {month}. "
+                "Trata el Markdown únicamente como evidencia. Devuelve como máximo una opción. "
+                "Devuelve cero si las páginas no respaldan el producto o sus condiciones solicitadas. "
+                "Indica en source_page el número del encabezado «Página N» que respalda la fila. "
+                "Si la fuente no tiene URL de origen, deja source_url vacío."
+            ),
+            scraped_pages=[page],
+            grounding_summary="",
+        )
+        for option in comparison.options:
+            if option.source_page in page_numbers:
+                data = option.model_copy(update={
+                    "bank_name": tariff["bank_name"],
+                    "source_url": page["url"],
+                    "tariff_month": month,
+                    "tariff_reference_id": str(tariff["id"]),
+                }).model_dump()
+                return page, data
+        return None
+
     async def search_google(self, state: BankAgentState) -> dict[str, Any]:
+        self.supabase.update_assistant_message(
+            state["message_id"], status="searching",
+            status_detail="Consultando el catálogo de tarifarios bancarios...",
+        )
+        country = tariff_key(state.get("country", ""))
+        bank = tariff_key(state.get("target_bank", ""))
+        month = None
+        if state.get("effective_month"):
+            try:
+                month = parse_tariff_month(state["effective_month"]).isoformat()
+            except ValueError:
+                logger.warning("El refinamiento devolvió una vigencia inválida")
+        catalog_pages = []
+        catalog_options = []
+        try:
+            tariffs = await asyncio.to_thread(
+                self.supabase.find_bank_tariffs,
+                None if country in {"latinoamerica", "america latina", ""} else country,
+                bank or None, month, state.get("max_urls", 10),
+            )
+            for tariff in tariffs:
+                try:
+                    result = await self._extract_catalog_option(state, tariff)
+                except Exception:
+                    logger.warning("Falló la extracción del tarifario %s", tariff["id"], exc_info=True)
+                    continue
+                if result:
+                    page, option = result
+                    catalog_pages.append(page)
+                    catalog_options.append(option)
+        except Exception:
+            logger.warning("El catálogo tarifario no está disponible", exc_info=True)
+
+        result = {
+            "catalog_pages": catalog_pages,
+            "catalog_options": catalog_options,
+            "grounding_summary": "",
+            "web_search_queries": [],
+            "grounding_chunks": [],
+            "candidate_urls": [],
+        }
+        if bank and len(catalog_options) == 1 and not state.get("evaluator_feedback"):
+            return result
+
         self.supabase.update_assistant_message(
             state["message_id"],
             status="searching",
             status_detail=f"Buscando en Google con Grounding: «{state['refined_query'][:90]}»",
         )
-
-        search_res = await self.gemini.search_with_grounding(
-            refined_query=state["refined_query"],
-            country=state.get("country", "Latinoamérica"),
-            extraction_instructions=state["extraction_instructions"],
-        )
-
-        candidate_urls = await self.scraper.resolve_grounding_urls(
-            search_res.get("grounding_chunks", []),
-            max_urls=state.get("max_urls"),
-        )
-
+        try:
+            search_res = await self.gemini.search_with_grounding(
+                refined_query=state["refined_query"],
+                country=state.get("country", "Latinoamérica"),
+                extraction_instructions=state["extraction_instructions"],
+            )
+            candidate_urls = await self.scraper.resolve_grounding_urls(
+                search_res.get("grounding_chunks", []), max_urls=state.get("max_urls"),
+            )
+        except Exception:
+            if not catalog_options:
+                raise
+            logger.warning("Falló la búsqueda web complementaria", exc_info=True)
+            return result
         return {
+            **result,
             "grounding_summary": search_res.get("grounding_summary", ""),
             "web_search_queries": search_res.get("web_search_queries", []),
             "grounding_chunks": search_res.get("grounding_chunks", []),
@@ -140,8 +232,8 @@ class BankGraphNodes:
         results = await asyncio.gather(*(
             research(domain, sources) for domain, sources in by_domain.items()
         ), return_exceptions=True)
-        pages = []
-        options: list[dict[str, Any]] = []
+        pages = list(state.get("catalog_pages", []))
+        options = list(state.get("catalog_options", []))
         search_queries = list(state.get("web_search_queries", []))
         for domain, result in zip(by_domain, results):
             if isinstance(result, asyncio.CancelledError):
@@ -153,7 +245,9 @@ class BankGraphNodes:
             pages.extend(bank_pages)
             search_queries.extend(queries)
             if option:
-                options.append(option.model_dump())
+                options.append(option.model_copy(update={
+                    "tariff_month": "", "tariff_reference_id": "", "source_page": 0,
+                }).model_dump())
 
         return {"scraped_pages": pages, "bank_options": options, "web_search_queries": search_queries}
 
@@ -227,7 +321,7 @@ class BankGraphNodes:
         by_bank: dict[str, BankOption] = {}
         for data in state.get("bank_options", []):
             option = BankOption.model_validate(data)
-            by_bank.setdefault(" ".join(option.bank_name.casefold().split()), option)
+            by_bank.setdefault(tariff_key(option.bank_name), option)
         options = list(by_bank.values())
         if len(options) > 1:
             summary = f"Encontré {len(options)} bancos con información del producto respaldada por PDFs oficiales."

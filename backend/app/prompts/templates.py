@@ -7,6 +7,8 @@ Tu tarea es recibir la pregunta abierta de un cliente y su memoria conversaciona
 2. Redactar instrucciones exactas de extracción (`extraction_instructions`) que guiarán qué datos buscar cuando se haga scraping de esas páginas bancarias.
 3. Identificar el país/región (si el usuario no menciona país, dedúcelo del `summary` o usa el contexto más probable de Latinoamérica; nunca inventes un país contradictorio).
 4. Generar un título breve (máx. 6 palabras) para la conversación.
+5. Completar `target_bank` con el nombre oficial si la consulta pide exclusivamente un banco explícito. Déjalo vacío en las comparaciones.
+6. Completar `effective_month` solo si la pregunta o su contexto indican un mes y año concretos. Usa AAAA-MM.
 
 Si recibes `evaluator_feedback` de un intento anterior, úsalo para corregir y mejorar la búsqueda."""
 

@@ -2,13 +2,20 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from hashlib import sha256
+from hmac import compare_digest
 import logging
+from time import perf_counter
+from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials
 from langsmith import uuid7
+from pydantic import HttpUrl
+from starlette.concurrency import run_in_threadpool
 
-from app.auth import get_current_user, get_supabase_repo
+from app.auth import bearer_scheme, get_current_user, get_supabase_repo
 from app.config import get_settings
 from app.graph.workflow import run_bank_research_graph
 from app.models import (
@@ -22,14 +29,20 @@ from app.models import (
     InstantAuthResponse,
 )
 from app.services.langsmith_service import LangSmithFeedbackService
+from app.services.llamaparse import (
+    LlamaParseError, LlamaParseResult, LlamaParseTimeout, TIER, parse_with_llamaparse,
+)
+from app.services.pdf_markdown import PdfConversionError, convert_pdf_to_markdown, count_pdf_pages
 from app.services.redis_memory import RedisConversationMemory
 from app.services.supabase_client import SupabaseRepository
+from app.services.tariff_catalog import parse_tariff_month, tariff_key
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger(__name__)
+MAX_PDF_BYTES = 10 * 1024 * 1024
 
 
 @asynccontextmanager
@@ -94,6 +107,166 @@ async def health(request: Request):
         "langsmith_agent_id": cfg.langsmith_agent_id,
         "langsmith_environment": cfg.langsmith_agent_environment,
     }
+
+
+PdfProvider = Literal["local", "llamaparse"]
+PDF_REQUEST_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}},
+    }
+}
+
+
+def _require_pdf_content_type(request: Request) -> None:
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/pdf":
+        raise HTTPException(status_code=415, detail="Envía el PDF con Content-Type: application/pdf.")
+
+
+async def _read_pdf(request: Request) -> bytearray:
+    document = bytearray()
+    async for chunk in request.stream():
+        if len(document) + len(chunk) > MAX_PDF_BYTES:
+            raise HTTPException(status_code=413, detail="El PDF supera el límite de 10 MiB.")
+        document.extend(chunk)
+    return document
+
+
+def _llamaparse_key() -> str:
+    api_key = get_settings().llama_cloud_api_key.get_secret_value().strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="Configura LLAMA_CLOUD_API_KEY en el servidor.")
+    return api_key
+
+
+async def _convert_pdf(
+    document: bytearray, provider: PdfProvider, api_key: str = "",
+) -> tuple[str, LlamaParseResult | None]:
+    try:
+        if provider == "local":
+            return await run_in_threadpool(convert_pdf_to_markdown, document), None
+        page_count = await run_in_threadpool(count_pdf_pages, document)
+        parsed = await parse_with_llamaparse(document, page_count, api_key)
+        return parsed.markdown, parsed
+    except PdfConversionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except LlamaParseTimeout as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except LlamaParseError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+def require_tariff_publisher(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> None:
+    token = get_settings().tariff_publish_token.get_secret_value()
+    if not token:
+        raise HTTPException(status_code=503, detail="La publicación de tarifarios está deshabilitada.")
+    if credentials is None or not compare_digest(credentials.credentials.encode(), token.encode()):
+        raise HTTPException(
+            status_code=401, detail="Se requiere el token de publicación de tarifarios.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+@app.post(
+    "/api/documents/pdf-to-markdown",
+    response_class=Response,
+    openapi_extra=PDF_REQUEST_BODY,
+    responses={
+        200: {"description": "Descarga Markdown", "content": {"text/markdown": {}}},
+        413: {"description": "PDF demasiado grande"},
+        415: {"description": "Se requiere application/pdf"},
+        422: {"description": "PDF inválido, protegido o sin texto extraíble"},
+        502: {"description": "La conversión con LlamaParse falló"},
+        503: {"description": "LlamaParse no está configurado"},
+        504: {"description": "LlamaParse superó el tiempo de espera"},
+    },
+)
+async def download_pdf_markdown(
+    request: Request,
+    provider: PdfProvider = "local",
+) -> Response:
+    """Convierte el cuerpo binario de un PDF en una descarga Markdown."""
+    _require_pdf_content_type(request)
+    api_key = _llamaparse_key() if provider == "llamaparse" else ""
+    document = await _read_pdf(request)
+
+    started = perf_counter()
+    headers = {"Cache-Control": "no-store", "X-PDF-Provider": provider}
+    markdown, parsed = await _convert_pdf(document, provider, api_key)
+    if parsed is None:
+        headers["Content-Disposition"] = 'attachment; filename="documento.md"'
+    else:
+        headers.update({
+            "Content-Disposition": 'attachment; filename="documento-llamaparse.md"',
+            "X-LlamaParse-Job-Id": parsed.job_id,
+            "X-LlamaParse-Tier": TIER,
+        })
+        if parsed.credits is not None:
+            headers["X-LlamaParse-Credits"] = str(parsed.credits)
+
+    headers["Server-Timing"] = f"pdf;dur={(perf_counter() - started) * 1000:.1f}"
+    return Response(content=markdown, media_type="text/markdown", headers=headers)
+
+
+@app.post(
+    "/api/documents/bank-tariffs",
+    openapi_extra=PDF_REQUEST_BODY,
+    dependencies=[Depends(require_tariff_publisher)],
+)
+async def publish_bank_tariff(
+    request: Request,
+    bank: Annotated[str, Query(min_length=1, max_length=150)],
+    country: Annotated[str, Query(min_length=1, max_length=100)],
+    effective_month: Annotated[str, Query(min_length=7, max_length=7)],
+    provenance: Annotated[str, Query(min_length=1, max_length=500)],
+    source_url: Annotated[HttpUrl | None, Query()] = None,
+    provider: PdfProvider = "local",
+    repo: SupabaseRepository = Depends(get_supabase_repo),
+):
+    """Publica una referencia mensual a un tarifario verificado por el operador."""
+    _require_pdf_content_type(request)
+    try:
+        month = parse_tariff_month(effective_month)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="La vigencia debe tener el formato AAAA-MM.") from exc
+
+    bank_key, country_key = tariff_key(bank), tariff_key(country)
+    if not bank_key or not country_key or not provenance.strip():
+        raise HTTPException(status_code=422, detail="Indica banco, país y procedencia del documento.")
+    if source_url and (source_url.username or source_url.password):
+        raise HTTPException(status_code=422, detail="Usa una URL de origen sin credenciales.")
+
+    document = await _read_pdf(request)
+    digest = sha256(document).hexdigest()
+    reference = {
+        "bank_name": bank.strip(),
+        "bank_key": bank_key,
+        "country": country.strip(),
+        "country_key": country_key,
+        "effective_month": month.isoformat(),
+        "provenance": provenance.strip(),
+        "source_url": str(source_url) if source_url else None,
+        "sha256": digest,
+        "provider": provider,
+    }
+    try:
+        if not await run_in_threadpool(repo.has_tariff_document, digest, provider):
+            api_key = _llamaparse_key() if provider == "llamaparse" else ""
+            markdown, parsed = await _convert_pdf(document, provider, api_key)
+            await run_in_threadpool(
+                repo.save_tariff_document, digest, provider, bytes(document), markdown,
+                parsed.job_id if parsed else None,
+            )
+        return await run_in_threadpool(repo.publish_tariff_reference, reference)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("No se pudo publicar el tarifario %s", digest)
+        raise HTTPException(
+            status_code=502, detail="No se pudo guardar el tarifario. Puedes reintentar el mismo envío.",
+        ) from exc
 
 
 @app.post("/api/auth/instant", response_model=InstantAuthResponse)
